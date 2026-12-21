@@ -1,0 +1,20 @@
+.status-card {
+  max-width: 400px;
+  margin: 30px auto;
+  padding: 20px;
+  border-radius: 12px;
+  background-color: #1e293b;
+  font-weight: bold;
+}
+
+.loading {
+  color: #facc15;
+}
+
+.connected {
+  color: #22c55e;
+}
+
+.disconnected {
+  color: #ef4444;
+}
