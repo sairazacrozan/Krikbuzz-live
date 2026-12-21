@@ -1,0 +1,22 @@
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Frontend
+node_modules/
+dist/
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db
