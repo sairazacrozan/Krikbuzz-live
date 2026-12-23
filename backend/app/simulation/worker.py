@@ -7,6 +7,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import SessionLocal, engine as default_engine
+from app.realtime.publisher import EventPublisher
 from app.seed import DEMO_MATCH_ID
 from app.simulation.service import (
     DeliveryResult,
@@ -30,6 +31,7 @@ class DemoMatchSimulator:
         lock_timeout_ms: int = 3000,
         statement_timeout_ms: int = 5000,
         lease_seconds: float = 10.0,
+        publisher: EventPublisher | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.engine = engine
@@ -38,6 +40,7 @@ class DemoMatchSimulator:
         self.lock_timeout_ms = lock_timeout_ms
         self.statement_timeout_ms = statement_timeout_ms
         self.lease_seconds = max(5.0, float(lease_seconds))
+        self.publisher = publisher
 
         self.owner_id = uuid.uuid4().hex
         self._seeded = False
@@ -107,6 +110,14 @@ class DemoMatchSimulator:
 
                     if result is not None:
                         self.ticks_completed += 1
+                        if self.publisher is not None:
+                            from app.schemas.match import serialize_ws_ball_event
+
+                            event = serialize_ws_ball_event(
+                                result.ball,
+                                match=result.match,
+                            )
+                            await self.publisher.publish_delivery(self.match_id, event)
                         sleep_for = max(
                             0.05,
                             self.interval_seconds - (time.monotonic() - tick_start),

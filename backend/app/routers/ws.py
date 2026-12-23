@@ -1,0 +1,175 @@
+import asyncio
+from contextlib import contextmanager
+import logging
+
+from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.config import settings
+from app.database import SessionLocal, get_db
+from app.models.ball import Ball
+from app.models.match import Match
+from app.realtime.manager import ConnectionManager
+from app.schemas.match import serialize_ws_ball_event
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["WebSocket"])
+
+
+@contextmanager
+def _open_db_session(app: FastAPI):
+    """Open a short-lived DB session honoring test dependency_overrides if set."""
+    override = app.dependency_overrides.get(get_db)
+    if override is not None:
+        gen = override()
+        db = next(gen)
+        try:
+            yield db
+        finally:
+            try:
+                next(gen)
+            except StopIteration:
+                pass
+    else:
+        with SessionLocal() as db:
+            yield db
+
+
+def _load_match_and_replay_sync(
+    app: FastAPI,
+    match_id: str,
+    since: int,
+    statement_timeout_ms: int,
+) -> tuple[bool, list[dict]]:
+    """Verify match existence and fetch every persisted ball with seq > since."""
+    with _open_db_session(app) as db:
+        dialect_name = db.bind.dialect.name if db.bind is not None else ""
+        if dialect_name == "postgresql":
+            db.execute(
+                text("SELECT set_config('statement_timeout', :stmt_ms, true)"),
+                {"stmt_ms": f"{max(100, int(statement_timeout_ms))}ms"},
+            )
+
+        exists = db.scalar(select(Match.id).where(Match.id == match_id))
+        if exists is None:
+            return False, []
+
+        balls = db.scalars(
+            select(Ball)
+            .where(Ball.match_id == match_id, Ball.seq > since)
+            .order_by(Ball.seq.asc())
+        ).all()
+
+        # Historical replay preserves each ball's original snapshot (match=None).
+        return True, [serialize_ws_ball_event(ball) for ball in balls]
+
+
+def _match_exists_sync(app: FastAPI, match_id: str, statement_timeout_ms: int) -> bool:
+    with _open_db_session(app) as db:
+        dialect_name = db.bind.dialect.name if db.bind is not None else ""
+        if dialect_name == "postgresql":
+            db.execute(
+                text("SELECT set_config('statement_timeout', :stmt_ms, true)"),
+                {"stmt_ms": f"{max(100, int(statement_timeout_ms))}ms"},
+            )
+        return db.scalar(select(Match.id).where(Match.id == match_id)) is not None
+
+
+def _parse_ws_params(websocket: WebSocket) -> tuple[str | None, int | None, str | None]:
+    raw_match_id = websocket.query_params.get("matchId", "demo").strip()
+    if not raw_match_id or len(raw_match_id) > 64:
+        return None, None, "Invalid matchId parameter"
+
+    raw_since = websocket.query_params.get("since", "0").strip()
+    if not raw_since or not raw_since.isascii() or not raw_since.isdigit():
+        return None, None, "Invalid since parameter"
+
+    try:
+        since = int(raw_since)
+    except (ValueError, TypeError):
+        return None, None, "Invalid since parameter"
+
+    if since < 0 or since > 2_147_483_647:
+        return None, None, "Invalid since parameter"
+
+    return raw_match_id, since, None
+
+
+async def _reject_ws(websocket: WebSocket, reason: str, code: int = 1008) -> None:
+    await websocket.accept()
+    try:
+        await websocket.send_json({"type": "error", "detail": reason})
+    except Exception:
+        pass
+    try:
+        await websocket.close(code=code, reason=reason)
+    except Exception:
+        pass
+
+
+@router.websocket("/ws")
+async def match_websocket(websocket: WebSocket):
+    """Stream real-time cricket ball events with race-safe missed-ball replay."""
+    match_id, since, validation_error = _parse_ws_params(websocket)
+    if validation_error is not None or match_id is None or since is None:
+        await _reject_ws(websocket, validation_error or "Invalid parameters")
+        return
+
+    manager: ConnectionManager | None = getattr(
+        websocket.app.state,
+        "connection_manager",
+        None,
+    )
+    if manager is None:
+        await _reject_ws(websocket, "Realtime service unavailable", code=1011)
+        return
+
+    try:
+        exists = await asyncio.to_thread(
+            _match_exists_sync,
+            websocket.app,
+            match_id,
+            settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
+        )
+    except SQLAlchemyError:
+        logger.warning("Database error validating WebSocket matchId=%s", match_id)
+        await _reject_ws(websocket, "Service temporarily unavailable", code=1011)
+        return
+
+    if not exists:
+        await _reject_ws(websocket, "Match not found", code=1008)
+        return
+
+    await websocket.accept()
+    sub = await manager.register(websocket, match_id=match_id, since=since)
+
+    try:
+        still_exists, replay_events = await asyncio.to_thread(
+            _load_match_and_replay_sync,
+            websocket.app,
+            match_id,
+            since,
+            settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
+        )
+        if not still_exists:
+            await manager.disconnect(sub, code=1008, reason="Match not found")
+            return
+
+        ready = await manager.stream_replay_and_handoff(sub, replay_events)
+        if not ready:
+            return
+
+        while not sub.closed:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    except SQLAlchemyError:
+        logger.warning("Database error during WebSocket replay for matchId=%s", match_id)
+        await manager.disconnect(sub, code=1011, reason="Database error during replay")
+        return
+    except Exception:
+        logger.exception("Unexpected WebSocket error for matchId=%s", match_id)
+    finally:
+        await manager.disconnect(sub)

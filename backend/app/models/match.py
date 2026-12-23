@@ -21,6 +21,7 @@ class MatchStatus(str, Enum):
 
 class Match(Base):
     __tablename__ = "matches"
+    __mapper_args__ = {"eager_defaults": True}
     __table_args__ = (
         CheckConstraint("current_innings IN (1, 2)", name="ck_matches_current_innings"),
         CheckConstraint("batting_team <> bowling_team", name="ck_matches_distinct_active_teams"),

@@ -88,6 +88,13 @@ class DeliveryEventPayload(BaseModel):
     match: MatchResponse
 
 
+class WebSocketBallEvent(BallResponse):
+    """WebSocket ball event reusing BallResponse fields with top-level type='ball'."""
+
+    type: Literal["ball"] = "ball"
+    match: MatchResponse | None = None
+
+
 def serialize_match(match: Match) -> MatchResponse:
     """Serialize a Match ORM instance using shared cricket calculation helpers."""
     crr = round(calculate_current_run_rate(match.runs, match.legal_balls), 2)
@@ -164,3 +171,18 @@ def serialize_delivery_event(result: DeliveryResult) -> DeliveryEventPayload:
         ball=serialize_ball(result.ball),
         match=serialize_match(result.match),
     )
+
+
+def serialize_ws_ball_event(
+    ball: Ball,
+    match: Match | None = None,
+) -> dict:
+    """Serialize a Ball into the WebSocket JSON contract (omitting match on replay)."""
+    ball_data = serialize_ball(ball).model_dump(mode="json")
+    payload: dict = {
+        "type": "ball",
+        **ball_data,
+    }
+    if match is not None:
+        payload["match"] = serialize_match(match).model_dump(mode="json")
+    return payload

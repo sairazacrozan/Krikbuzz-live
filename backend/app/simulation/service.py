@@ -152,6 +152,7 @@ def generate_next_delivery(
         ball = apply_delivery_to_match(match, chosen_outcome)
         db.add(ball)
         db.commit()
+        _ = (ball.created_at, match.updated_at)
     except Exception:
         db.rollback()
         raise

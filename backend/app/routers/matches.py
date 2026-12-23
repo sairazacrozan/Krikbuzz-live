@@ -1,6 +1,7 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import anyio
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -18,6 +19,7 @@ from app.schemas.match import (
     serialize_ball,
     serialize_delivery_event,
     serialize_match,
+    serialize_ws_ball_event,
 )
 from app.simulation.service import generate_next_delivery
 
@@ -79,6 +81,7 @@ def replay_match_balls(
 )
 def simulate_delivery(
     match_id: str,
+    request: Request,
     _current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -101,5 +104,18 @@ def simulate_delivery(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Unable to simulate delivery right now. Please try again.",
         )
+
+    publisher = getattr(request.app.state, "publisher", None)
+    if publisher is not None and result is not None:
+        ws_event = serialize_ws_ball_event(result.ball, match=result.match)
+        try:
+            anyio.from_thread.run(publisher.publish_delivery, match_id, ws_event)
+        except RuntimeError:
+            loop = getattr(request.app.state, "event_loop", None)
+            if loop is not None and loop.is_running():
+                loop.call_soon_threadsafe(
+                    loop.create_task,
+                    publisher.publish_delivery(match_id, ws_event),
+                )
 
     return serialize_delivery_event(result)

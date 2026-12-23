@@ -34,6 +34,7 @@ class ExtraType(str, Enum):
 
 class Ball(Base):
     __tablename__ = "balls"
+    __mapper_args__ = {"eager_defaults": True}
     __table_args__ = (
         UniqueConstraint("match_id", "seq", name="uq_balls_match_seq"),
         Index("ix_balls_match_cycle_seq", "match_id", "match_cycle_id", "seq"),
