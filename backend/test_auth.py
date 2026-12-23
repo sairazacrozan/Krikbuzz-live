@@ -27,15 +27,20 @@ async def call_asgi(method: str, path: str, body: dict | None = None, headers: d
         for key, value in headers.items():
             raw_headers.append((key.lower().encode("latin-1"), value.encode("latin-1")))
 
+    if "?" in path:
+        route_path, query = path.split("?", 1)
+    else:
+        route_path, query = path, ""
+
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
         "method": method.upper(),
         "scheme": "http",
-        "path": path,
-        "raw_path": path.encode("ascii"),
-        "query_string": b"",
+        "path": route_path,
+        "raw_path": route_path.encode("ascii"),
+        "query_string": query.encode("ascii"),
         "headers": raw_headers,
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 80),

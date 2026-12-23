@@ -73,7 +73,7 @@ async def run_pg_integration() -> None:
         sim_secondary._release_ownership_sync()
         print("PostgreSQL lease ownership passed: secondary skipped while primary held lease")
 
-        # 3. Bounded live delivery interval measurement (~2.0s target, 4.5s window)
+        # 3. Concurrent automatic simulator + manual admin deliveries on PostgreSQL
         sim_live = DemoMatchSimulator(
             session_factory=SessionLocal,
             engine=engine,
@@ -82,51 +82,42 @@ async def run_pg_integration() -> None:
         )
         start_t = time.monotonic()
         await sim_live.start()
-        await asyncio.sleep(6.5)
+
+        def manual_burst() -> list[int]:
+            manual_seqs = []
+            for _ in range(3):
+                time.sleep(1.1)
+                with SessionLocal() as manual_db:
+                    res = generate_next_delivery(
+                        manual_db,
+                        match_id=isolated_match_id,
+                        outcome=DeliveryOutcome(runs_off_bat=2),
+                    )
+                    if res is not None:
+                        manual_seqs.append(res.ball.seq)
+            return manual_seqs
+
+        manual_task = asyncio.to_thread(manual_burst)
+        await asyncio.sleep(4.6)
+        manual_seqs = await manual_task
         await sim_live.stop(timeout_seconds=5.0)
         elapsed_total = time.monotonic() - start_t
 
         with SessionLocal() as db:
-            live_balls = db.scalars(
+            all_balls = db.scalars(
                 select(Ball)
-                .where(Ball.match_id == isolated_match_id, Ball.seq > 9)
+                .where(Ball.match_id == isolated_match_id)
                 .order_by(Ball.seq.asc())
             ).all()
-
-            assert len(live_balls) >= 2, f"Expected >=2 live balls, got {len(live_balls)}"
-            intervals = [
-                round((live_balls[i].created_at - live_balls[i - 1].created_at).total_seconds(), 3)
-                for i in range(1, len(live_balls))
-            ]
+            expected_seqs = list(range(1, len(all_balls) + 1))
+            assert [b.seq for b in all_balls] == expected_seqs, "Sequence gap or duplicate detected"
+            assert len(manual_seqs) == 3
+            assert sim_live.ticks_completed >= 2
             print(
-                f"Live Neon interval test passed in {elapsed_total:.2f}s: "
-                f"deliveries={len(live_balls)}, intervals_sec={intervals}"
+                f"Concurrent auto + manual Neon test passed in {elapsed_total:.2f}s: "
+                f"auto_ticks={sim_live.ticks_completed}, manual_seqs={manual_seqs}, "
+                f"total_monotonic_seqs=1..{len(all_balls)}"
             )
-            for delta in intervals:
-                assert delta < 3.0, f"Interval {delta}s exceeded 3.0s limit"
-
-            for sample in live_balls[:2]:
-                print(
-                    "Sample persisted Ball:",
-                    {
-                        "id": sample.id,
-                        "match_id": sample.match_id,
-                        "seq": sample.seq,
-                        "match_cycle_id": sample.match_cycle_id,
-                        "innings": sample.innings,
-                        "over": f"{sample.over_number}.{sample.ball_in_over}",
-                        "batter": sample.batter,
-                        "bowler": sample.bowler,
-                        "runs_off_bat": sample.runs_off_bat,
-                        "extra_runs": sample.extra_runs,
-                        "extra_type": sample.extra_type.value if sample.extra_type else None,
-                        "total_runs": sample.total_runs,
-                        "is_wicket": sample.is_wicket,
-                        "is_legal_delivery": sample.is_legal_delivery,
-                        "score_snapshot": f"{sample.score_runs}/{sample.score_wickets} ({sample.score_legal_balls}b)",
-                        "created_at": sample.created_at.isoformat(),
-                    },
-                )
     finally:
         with SessionLocal() as cleanup_db:
             cleanup_db.execute(delete(Ball).where(Ball.match_id == isolated_match_id))

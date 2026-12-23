@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import SessionLocal, engine
 from app.routers.auth import router as auth_router
+from app.routers.matches import router as matches_router
 from app.seed import seed_demo_match
 from app.simulation.worker import DemoMatchSimulator
 
@@ -57,6 +58,7 @@ app.add_middleware(
 
 
 app.include_router(auth_router)
+app.include_router(matches_router)
 
 
 @app.get("/api/health")
