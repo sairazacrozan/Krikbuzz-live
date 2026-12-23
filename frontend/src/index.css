@@ -1,20 +1,290 @@
-.status-card {
-  max-width: 400px;
-  margin: 30px auto;
-  padding: 20px;
-  border-radius: 12px;
-  background-color: #1e293b;
-  font-weight: bold;
+:root {
+  font-family: Arial, Helvetica, sans-serif;
+  color: #f8fafc;
+  background: #0f172a;
+  font-synthesis: none;
+  color-scheme: dark;
 }
 
-.loading {
-  color: #facc15;
+* {
+  box-sizing: border-box;
 }
 
-.connected {
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #22c55e;
+  outline-offset: 4px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   color: #22c55e;
 }
 
-.disconnected {
-  color: #ef4444;
+.brand h1 {
+  font-size: clamp(26px, 5vw, 36px);
+}
+
+.brand-description {
+  color: #94a3b8;
+  margin: 12px 0 32px;
+  text-align: center;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 32px;
+  border-radius: 20px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  box-shadow: 0 20px 50px #00000030;
+}
+
+.auth-card h2 {
+  font-size: 26px;
+  text-align: center;
+  margin-bottom: 10px;
+}
+
+.muted {
+  color: #94a3b8;
+  line-height: 1.6;
+}
+
+.auth-card>.muted {
+  text-align: center;
+}
+
+form {
+  margin-top: 28px;
+}
+
+.field {
+  margin-bottom: 20px;
+}
+
+.field label {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.input-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 10px;
+  color: #94a3b8;
+}
+
+.input-wrapper:focus-within {
+  border-color: #22c55e;
+  outline: 1px solid #22c55e;
+}
+
+.input-wrapper input {
+  width: 100%;
+  min-width: 0;
+  padding: 14px 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #f8fafc;
+}
+
+.input-wrapper input::placeholder {
+  color: #64748b;
+}
+
+.icon-button {
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+}
+
+.primary-button {
+  width: 100%;
+  padding: 14px;
+  border: none;
+  border-radius: 10px;
+  background: #22c55e;
+  color: #052e16;
+  font-weight: 700;
+}
+
+.primary-button:hover:not(:disabled) {
+  background: #4ade80;
+}
+
+.error-message {
+  background: #7f1d1d;
+  color: #fecaca;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.auth-switch {
+  margin-top: 24px;
+  text-align: center;
+  font-size: 14px;
+  color: #94a3b8;
+}
+
+.auth-switch a {
+  color: #4ade80;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.auth-switch a:hover {
+  text-decoration: underline;
+}
+
+.auth-footer {
+  margin-top: 28px;
+  font-size: 13px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.loading-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  color: #22c55e;
+}
+
+.dashboard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 32px;
+  border-bottom: 1px solid #334155;
+}
+
+.dashboard-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #22c55e;
+}
+
+.dashboard-brand h2 {
+  font-size: 20px;
+}
+
+.logout-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  color: #f8fafc;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+
+.dashboard-content {
+  max-width: 1200px;
+  margin: auto;
+  padding: 32px;
+}
+
+.welcome-card,
+.match-placeholder {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 16px;
+  padding: 28px;
+}
+
+.welcome-card h1 {
+  margin: 10px 0 16px;
+}
+
+.role-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #4ade80;
+  font-size: 14px;
+}
+
+.match-placeholder {
+  margin-top: 24px;
+  text-align: center;
+  padding: 48px 24px;
+}
+
+.match-placeholder svg {
+  color: #22c55e;
+}
+
+.match-placeholder h2 {
+  margin: 16px 0 12px;
+}
+
+@media (max-width: 600px) {
+  .auth-card {
+    padding: 24px;
+  }
+
+  .dashboard-header {
+    padding: 16px;
+  }
+
+  .dashboard-brand h2 {
+    font-size: 16px;
+  }
+
+  .dashboard-content {
+    padding: 16px;
+  }
 }

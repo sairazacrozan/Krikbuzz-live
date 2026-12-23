@@ -1,41 +1,47 @@
 
-import { useState, useEffect } from 'react'
-import { checkHealth } from './services/api.js'
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate
+} from 'react-router-dom'
 
-function App() {
-  const [status, setStatus] = useState('loading')
+import { AuthProvider } from './context/AuthContext'
+import ProtectedRoute from './components/ProtectedRoute'
 
-  useEffect(() => {
-    async function connectBackend() {
-      try {
-        const data = await checkHealth()
+import AuthPage from './pages/AuthPage'
+import Dashboard from './pages/Dashboard'
 
-        if (data.status === 'ok') {
-          setStatus('connected')
-        } else {
-          setStatus('disconnected')
-        }
-      } catch (error) {
-        console.error(error)
-        setStatus('disconnected')
-      }
-    }
-
-    connectBackend()
-  }, [])
-
+export default function App() {
   return (
-    <main>
-      <h1>Krikbuzz Live</h1>
-      <p>Real-time cricket match centre with AI</p>
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route
+            path="/login"
+            element={<AuthPage key="login" mode="login" />}
+          />
 
-      <div className={`status-card ${status}`} role="status">
-        {status === 'loading' && 'Connecting to backend...'}
-        {status === 'connected' && 'Backend connected'}
-        {status === 'disconnected' && 'Backend disconnected'}
-      </div>
-    </main>
+          <Route
+            path="/signup"
+            element={<AuthPage key="signup" mode="signup" />}
+          />
+
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <Dashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="*"
+            element={<Navigate to="/" replace />}
+          />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
-
-export default App
