@@ -1,59 +1,76 @@
-
-import {
-    Trophy,
-    LogOut,
-    ShieldCheck,
-    Activity
-} from 'lucide-react'
-
+import AdminControls from '../components/AdminControls'
+import AppHeader from '../components/AppHeader'
+import BallFeed from '../components/BallFeed'
+import LiveScoreboard from '../components/LiveScoreboard'
+import RecentDeliveries from '../components/RecentDeliveries'
 import { useAuth } from '../context/useAuth'
+import { useLiveMatch } from '../hooks/useLiveMatch'
 
 export default function Dashboard() {
-    const { user, logout } = useAuth()
+    const { user, token, logout } = useAuth()
+    const {
+        match,
+        balls,
+        loading,
+        initialError,
+        syncError,
+        connectionState,
+        isStale,
+        simulating,
+        simulateError,
+        sessionExpired,
+        retry,
+        triggerSimulate
+    } = useLiveMatch('demo')
+
+    const isAdmin = user?.role === 'admin'
 
     return (
-        <div className="dashboard">
-            <header className="dashboard-header">
-                <div className="dashboard-brand">
-                    <Trophy size={26} aria-hidden="true" />
-                    <h2>Krikbuzz Live</h2>
-                </div>
+        <div className="dashboard-shell">
+            <AppHeader
+                user={user}
+                onLogout={logout}
+                connectionState={connectionState}
+                isStale={isStale}
+                onRetry={retry}
+            />
 
-                <button
-                    type="button"
-                    className="logout-button"
-                    onClick={logout}
-                >
-                    <LogOut size={18} aria-hidden="true" />
-                    Logout
-                </button>
-            </header>
+            <main className="match-centre-main">
+                <div className="match-centre-grid">
+                    <div className="match-primary-column">
+                        <LiveScoreboard
+                            match={match}
+                            loading={loading}
+                            initialError={initialError}
+                            syncError={syncError}
+                            isStale={isStale}
+                            onRetry={retry}
+                        />
 
-            <main className="dashboard-content">
-                <div className="welcome-card">
-                    <p className="muted">Welcome back</p>
+                        <RecentDeliveries
+                            balls={balls}
+                            match={match}
+                            loading={loading}
+                        />
 
-                    <h1>{user.name}</h1>
+                        <AdminControls
+                            isAdmin={isAdmin}
+                            simulating={simulating}
+                            simulateError={simulateError}
+                            sessionExpired={sessionExpired}
+                            onSimulate={() => triggerSimulate(token)}
+                            onSignOut={logout}
+                        />
+                    </div>
 
-                    <div className="role-label">
-                        <ShieldCheck size={16} aria-hidden="true" />
-
-                        {user.role === 'admin'
-                            ? 'Administrator'
-                            : 'Cricket Fan'}
+                    <div className="match-feed-column">
+                        <BallFeed
+                            balls={balls}
+                            match={match}
+                            loading={loading}
+                        />
                     </div>
                 </div>
-
-                <section className="match-placeholder">
-                    <Activity size={36} aria-hidden="true" />
-
-                    <h2>Live Match Centre</h2>
-
-                    <p className="muted">
-                        Match simulation will be available
-                        in the next development phase.
-                    </p>
-                </section>
             </main>
         </div>
     )

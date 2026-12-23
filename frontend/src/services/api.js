@@ -30,12 +30,33 @@ export async function apiRequest(
     endpoint,
     options = {}
 ) {
-    const { token, headers, ...requestOptions } = options
+    const {
+        token,
+        headers,
+        signal: externalSignal,
+        ...requestOptions
+    } = options
     const controller = new AbortController()
-    const timeoutId = setTimeout(
-        () => controller.abort(),
-        REQUEST_TIMEOUT_MS
-    )
+    let timedOut = false
+
+    const timeoutId = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+    }, REQUEST_TIMEOUT_MS)
+
+    function handleExternalAbort() {
+        controller.abort()
+    }
+
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            clearTimeout(timeoutId)
+            const abortError = new Error('Request cancelled')
+            abortError.name = 'AbortError'
+            throw abortError
+        }
+        externalSignal.addEventListener('abort', handleExternalAbort, { once: true })
+    }
 
     let response
 
@@ -56,6 +77,12 @@ export async function apiRequest(
         })
     } catch (error) {
         if (error?.name === 'AbortError') {
+            if (!timedOut && externalSignal?.aborted) {
+                const cancelledError = new Error('Request cancelled')
+                cancelledError.name = 'AbortError'
+                throw cancelledError
+            }
+
             throw new Error('Request timed out. Please try again.')
         }
 
@@ -64,6 +91,9 @@ export async function apiRequest(
         )
     } finally {
         clearTimeout(timeoutId)
+        if (externalSignal) {
+            externalSignal.removeEventListener('abort', handleExternalAbort)
+        }
     }
 
     const rawText = await response.text()
@@ -89,8 +119,8 @@ export async function apiRequest(
     return data
 }
 
-export function checkHealth() {
-    return apiRequest('/api/health')
+export function checkHealth(options = {}) {
+    return apiRequest('/api/health', options)
 }
 
 export function signup(credentials) {
@@ -115,6 +145,24 @@ export function getProfile(token) {
 
 export function checkAdmin(token) {
     return apiRequest('/api/auth/admin-check', {
+        token
+    })
+}
+
+export function getMatches(options = {}) {
+    return apiRequest('/api/matches', options)
+}
+
+export function getMatchBalls(matchId, since = 0, options = {}) {
+    const safeMatchId = encodeURIComponent(matchId)
+    const safeSince = Math.max(0, Number(since) || 0)
+    return apiRequest(`/api/matches/${safeMatchId}/balls?since=${safeSince}`, options)
+}
+
+export function simulateDelivery(matchId, token) {
+    const safeMatchId = encodeURIComponent(matchId)
+    return apiRequest(`/api/matches/${safeMatchId}/simulate`, {
+        method: 'POST',
         token
     })
 }
