@@ -143,7 +143,12 @@ form {
   padding: 8px;
   background: transparent;
   border: none;
+  border-radius: 6px;
   color: #94a3b8;
+}
+
+.icon-button:focus-visible {
+  outline-offset: 2px;
 }
 
 .primary-button {
@@ -202,6 +207,7 @@ form {
 
 .dashboard-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -247,6 +253,7 @@ form {
 
 .welcome-card h1 {
   margin: 10px 0 16px;
+  overflow-wrap: anywhere;
 }
 
 .role-label {

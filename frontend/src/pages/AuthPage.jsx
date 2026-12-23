@@ -11,12 +11,12 @@ import {
     EyeOff
 } from 'lucide-react'
 
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/useAuth'
 
 export default function AuthPage({ mode }) {
     const isSignup = mode === 'signup'
 
-    const { user, login, signup } = useAuth()
+    const { user, loading, login, signup } = useAuth()
 
     const navigate = useNavigate()
 
@@ -46,15 +46,36 @@ export default function AuthPage({ mode }) {
     async function handleSubmit(event) {
         event.preventDefault()
 
+        if (submitting) {
+            return
+        }
+
+        const trimmedEmail = form.email.trim()
+        const trimmedName = form.name.trim()
+
+        if (isSignup && trimmedName.length < 2) {
+            setError('Full name must be at least 2 characters.')
+            return
+        }
+
+        if (isSignup && !form.password.trim()) {
+            setError('Password cannot be blank.')
+            return
+        }
+
         setSubmitting(true)
         setError('')
 
         try {
             if (isSignup) {
-                await signup(form)
+                await signup({
+                    name: trimmedName,
+                    email: trimmedEmail,
+                    password: form.password
+                })
             } else {
                 await login({
-                    email: form.email,
+                    email: trimmedEmail,
                     password: form.password
                 })
             }
@@ -67,6 +88,18 @@ export default function AuthPage({ mode }) {
         }
     }
 
+    if (loading) {
+        return (
+            <div
+                className="loading-screen"
+                role="status"
+                aria-live="polite"
+            >
+                Loading Krikbuzz Live...
+            </div>
+        )
+    }
+
     if (user) {
         return <Navigate to="/" replace />
     }
@@ -74,7 +107,7 @@ export default function AuthPage({ mode }) {
     return (
         <main className="auth-page">
             <div className="brand">
-                <Trophy size={36} />
+                <Trophy size={36} aria-hidden="true" />
                 <h1>Krikbuzz Live</h1>
             </div>
 
@@ -99,11 +132,12 @@ export default function AuthPage({ mode }) {
                             <label htmlFor="name">Full name</label>
 
                             <div className="input-wrapper">
-                                <User size={18} />
+                                <User size={18} aria-hidden="true" />
 
                                 <input
                                     id="name"
                                     name="name"
+                                    type="text"
                                     value={form.name}
                                     onChange={handleChange}
                                     placeholder="Your name"
@@ -120,7 +154,7 @@ export default function AuthPage({ mode }) {
                         <label htmlFor="email">Email address</label>
 
                         <div className="input-wrapper">
-                            <Mail size={18} />
+                            <Mail size={18} aria-hidden="true" />
 
                             <input
                                 id="email"
@@ -140,7 +174,7 @@ export default function AuthPage({ mode }) {
                         <label htmlFor="password">Password</label>
 
                         <div className="input-wrapper">
-                            <Lock size={18} />
+                            <Lock size={18} aria-hidden="true" />
 
                             <input
                                 id="password"
@@ -154,6 +188,9 @@ export default function AuthPage({ mode }) {
                                 }
                                 minLength={isSignup ? 8 : 1}
                                 maxLength={128}
+                                aria-describedby={
+                                    error ? 'auth-error' : undefined
+                                }
                                 required
                             />
 
@@ -165,17 +202,22 @@ export default function AuthPage({ mode }) {
                                         ? 'Hide password'
                                         : 'Show password'
                                 }
+                                aria-pressed={showPassword}
                                 onClick={() => setShowPassword(!showPassword)}
                             >
                                 {showPassword
-                                    ? <EyeOff size={18} />
-                                    : <Eye size={18} />}
+                                    ? <EyeOff size={18} aria-hidden="true" />
+                                    : <Eye size={18} aria-hidden="true" />}
                             </button>
                         </div>
                     </div>
 
                     {error && (
-                        <div className="error-message" role="alert">
+                        <div
+                            id="auth-error"
+                            className="error-message"
+                            role="alert"
+                        >
                             {error}
                         </div>
                     )}
@@ -184,6 +226,7 @@ export default function AuthPage({ mode }) {
                         type="submit"
                         className="primary-button"
                         disabled={submitting}
+                        aria-busy={submitting}
                     >
                         {submitting
                             ? 'Please wait...'

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from jwt.exceptions import InvalidTokenError
 from pwdlib import PasswordHash
+from pwdlib.exceptions import PwdlibError
 
 from app.config import settings
 
@@ -21,10 +22,13 @@ def verify_password(
     plain_password: str,
     hashed_password: str
 ) -> bool:
-    return password_hasher.verify(
-        plain_password,
-        hashed_password
-    )
+    try:
+        return password_hasher.verify(
+            plain_password,
+            hashed_password
+        )
+    except (PwdlibError, ValueError, TypeError):
+        return False
 
 
 def create_access_token(user_id: int) -> str:

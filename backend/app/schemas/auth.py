@@ -30,6 +30,14 @@ class SignupRequest(BaseModel):
     def normalize_email(cls, value):
         return value.lower()
 
+    @field_validator("password")
+    @classmethod
+    def reject_blank_password(cls, value):
+        if not value.strip():
+            raise ValueError("Password cannot be blank")
+
+        return value
+
 
 class LoginRequest(BaseModel):
     email: EmailStr = Field(max_length=255)

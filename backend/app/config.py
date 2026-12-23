@@ -18,6 +18,28 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8"
     )
 
+    @property
+    def allowed_origins(self) -> list[str]:
+        """Parse FRONTEND_URL into unique normalized origins for CORS."""
+        origins: list[str] = []
+
+        for raw in self.FRONTEND_URL.split(","):
+            origin = raw.strip().rstrip("/")
+            if not origin:
+                continue
+
+            candidates = [origin]
+            if "://localhost" in origin:
+                candidates.append(origin.replace("://localhost", "://127.0.0.1", 1))
+            elif "://127.0.0.1" in origin:
+                candidates.append(origin.replace("://127.0.0.1", "://localhost", 1))
+
+            for candidate in candidates:
+                if candidate not in origins:
+                    origins.append(candidate)
+
+        return origins
+
 
 settings = Settings()
 

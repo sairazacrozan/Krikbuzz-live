@@ -1,35 +1,86 @@
+const API_URL = (
+    import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
 
-const API_URL = import.meta.env.VITE_API_URL
+const REQUEST_TIMEOUT_MS = 15000
+
+function extractErrorMessage(data, status) {
+    if (typeof data?.detail === 'string' && data.detail.trim()) {
+        return data.detail
+    }
+
+    if (Array.isArray(data?.detail) && data.detail.length > 0) {
+        const firstMessage = data.detail
+            .map(item => item?.msg)
+            .find(msg => typeof msg === 'string' && msg.trim())
+
+        if (firstMessage) {
+            return firstMessage.replace(/^Value error,\s*/i, '')
+        }
+    }
+
+    if (status >= 500) {
+        return 'Server error. Please try again shortly.'
+    }
+
+    return 'Request failed. Check your input.'
+}
 
 export async function apiRequest(
     endpoint,
     options = {}
 ) {
     const { token, headers, ...requestOptions } = options
+    const controller = new AbortController()
+    const timeoutId = setTimeout(
+        () => controller.abort(),
+        REQUEST_TIMEOUT_MS
+    )
 
-    const response = await fetch(`${API_URL}${endpoint}`, {
-        ...requestOptions,
+    let response
 
-        headers: {
-            'Content-Type': 'application/json',
+    try {
+        response = await fetch(`${API_URL}${endpoint}`, {
+            ...requestOptions,
+            signal: controller.signal,
 
-            ...(token
-                ? { Authorization: `Bearer ${token}` }
-                : {}),
+            headers: {
+                'Content-Type': 'application/json',
 
-            ...headers
+                ...(token
+                    ? { Authorization: `Bearer ${token}` }
+                    : {}),
+
+                ...headers
+            }
+        })
+    } catch (error) {
+        if (error?.name === 'AbortError') {
+            throw new Error('Request timed out. Please try again.')
         }
-    })
 
-    const data = await response.json()
+        throw new Error(
+            'Unable to reach the server. Please check your connection and try again.'
+        )
+    } finally {
+        clearTimeout(timeoutId)
+    }
+
+    const rawText = await response.text()
+    let data = null
+
+    if (rawText) {
+        try {
+            data = JSON.parse(rawText)
+        } catch {
+            data = null
+        }
+    }
 
     if (!response.ok) {
-        const message =
-            typeof data.detail === 'string'
-                ? data.detail
-                : 'Request failed. Check your input.'
-
-        const error = new Error(message)
+        const error = new Error(
+            extractErrorMessage(data, response.status)
+        )
         error.status = response.status
 
         throw error
@@ -58,6 +109,12 @@ export function login(credentials) {
 
 export function getProfile(token) {
     return apiRequest('/api/auth/me', {
+        token
+    })
+}
+
+export function checkAdmin(token) {
+    return apiRequest('/api/auth/admin-check', {
         token
     })
 }

@@ -1,8 +1,6 @@
-
 import {
-    createContext,
-    useContext,
     useEffect,
+    useRef,
     useState
 } from 'react'
 
@@ -12,7 +10,7 @@ import {
     getProfile
 } from '../services/api'
 
-const AuthContext = createContext(null)
+import { AuthContext } from './useAuth'
 
 const TOKEN_KEY = 'krikbuzz_access_token'
 
@@ -24,9 +22,16 @@ export function AuthProvider({ children }) {
     )
 
     const [loading, setLoading] = useState(true)
+    const skipTokenRef = useRef(null)
 
     useEffect(() => {
         let active = true
+
+        if (token && skipTokenRef.current === token) {
+            skipTokenRef.current = null
+            setLoading(false)
+            return
+        }
 
         async function restoreSession() {
             if (!token) {
@@ -43,10 +48,12 @@ export function AuthProvider({ children }) {
                 if (active) {
                     setUser(profile)
                 }
-            } catch {
+            } catch (error) {
                 if (active) {
-                    sessionStorage.removeItem(TOKEN_KEY)
-                    setToken(null)
+                    if (error?.status === 401 || error?.status === 403) {
+                        sessionStorage.removeItem(TOKEN_KEY)
+                        setToken(null)
+                    }
                     setUser(null)
                 }
             } finally {
@@ -64,6 +71,7 @@ export function AuthProvider({ children }) {
     }, [token])
 
     function saveSession(data) {
+        skipTokenRef.current = data.token
         sessionStorage.setItem(TOKEN_KEY, data.token)
 
         setUser(data.user)
@@ -87,6 +95,7 @@ export function AuthProvider({ children }) {
     }
 
     function logout() {
+        skipTokenRef.current = null
         sessionStorage.removeItem(TOKEN_KEY)
 
         setToken(null)
@@ -107,16 +116,4 @@ export function AuthProvider({ children }) {
             {children}
         </AuthContext.Provider>
     )
-}
-
-export function useAuth() {
-    const context = useContext(AuthContext)
-
-    if (!context) {
-        throw new Error(
-            'useAuth must be used inside AuthProvider'
-        )
-    }
-
-    return context
 }

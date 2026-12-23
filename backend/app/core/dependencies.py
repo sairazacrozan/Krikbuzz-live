@@ -37,10 +37,18 @@ def get_current_user(
     if payload is None:
         raise unauthorized
 
-    try:
-        user_id = int(payload["sub"])
+    sub = payload.get("sub")
 
-    except (KeyError, ValueError, TypeError):
+    if (
+        not isinstance(sub, str)
+        or not sub.isascii()
+        or not sub.isdigit()
+    ):
+        raise unauthorized
+
+    try:
+        user_id = int(sub)
+    except (ValueError, TypeError):
         raise unauthorized
 
     if not 1 <= user_id <= 2147483647:
