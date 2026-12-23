@@ -13,6 +13,11 @@ def seed_demo_match(db: Session) -> tuple[Match, bool]:
     if existing is not None:
         return existing, False
 
+    from app.simulation.rosters import get_team_roster
+
+    kst_roster = get_team_roster("KST")
+    cry_roster = get_team_roster("CRY")
+
     demo_match = Match(
         id=DEMO_MATCH_ID,
         team_a_name="Krikbuzz Strikers",
@@ -23,6 +28,12 @@ def seed_demo_match(db: Session) -> tuple[Match, bool]:
         current_innings=1,
         batting_team="KST",
         bowling_team="CRY",
+        striker_name=kst_roster.batters[0],
+        non_striker_name=kst_roster.batters[1],
+        current_bowler_name=cry_roster.bowlers[0],
+        next_batter_index=2,
+        bowler_index=0,
+        is_free_hit=False,
         runs=0,
         wickets=0,
         legal_balls=0,

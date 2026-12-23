@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
+    SIMULATOR_ENABLED: bool = True
+    SIMULATOR_INTERVAL_SECONDS: float = 2.0
+    SIMULATOR_LOCK_TIMEOUT_MS: int = 3000
+    SIMULATOR_STATEMENT_TIMEOUT_MS: int = 5000
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8"

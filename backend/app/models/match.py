@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, String, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, false, func
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -37,6 +37,11 @@ class Match(Base):
         ),
         CheckConstraint("latest_seq >= 0", name="ck_matches_latest_seq_non_negative"),
         CheckConstraint("match_cycle_id >= 1", name="ck_matches_cycle_id_positive"),
+        CheckConstraint(
+            "next_batter_index >= 2 AND next_batter_index <= 11",
+            name="ck_matches_next_batter_index_range",
+        ),
+        CheckConstraint("bowler_index >= 0", name="ck_matches_bowler_index_non_negative"),
     )
 
     id: Mapped[str] = mapped_column(
@@ -93,6 +98,42 @@ class Match(Base):
         nullable=False,
     )
 
+    striker_name: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    non_striker_name: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    current_bowler_name: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    next_batter_index: Mapped[int] = mapped_column(
+        Integer,
+        default=2,
+        server_default="2",
+        nullable=False,
+    )
+
+    bowler_index: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+
+    is_free_hit: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=false(),
+        nullable=False,
+    )
+
     runs: Mapped[int] = mapped_column(
         Integer,
         default=0,
@@ -140,6 +181,16 @@ class Match(Base):
 
     result: Mapped[str | None] = mapped_column(
         String(255),
+        nullable=True,
+    )
+
+    simulator_owner_id: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+
+    simulator_lease_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )
 
