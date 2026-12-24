@@ -13,6 +13,7 @@ from app.models.match import Match
 from app.realtime import ConnectionManager, InMemoryEventPublisher
 from app.routers.auth import router as auth_router
 from app.routers.matches import router as matches_router
+from app.routers.predictions import router as predictions_router
 from app.routers.ws import _open_db_session, router as ws_router
 from app.schemas.match import serialize_ws_ball_event
 from app.seed import seed_demo_match
@@ -111,6 +112,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(matches_router)
+app.include_router(predictions_router)
 app.include_router(ws_router)
 
 
