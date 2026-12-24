@@ -92,6 +92,31 @@ test('normalizeIncomingDeliveryEvent handles REST, WS ball, heartbeat, error, an
 
     assert.deepEqual(normalizeIncomingDeliveryEvent({ type: 'heartbeat' }), { kind: 'heartbeat' })
     assert.deepEqual(
+        normalizeIncomingDeliveryEvent({
+            type: 'leaderboard_update',
+            match_id: 'demo',
+            match_cycle_id: 1,
+            innings: 1,
+            over_number: 5,
+            delivery_seq: 42,
+            predictions_scored: 25,
+            predictions_voided: 0
+        }),
+        {
+            kind: 'leaderboard_update',
+            event: {
+                type: 'leaderboard_update',
+                match_id: 'demo',
+                match_cycle_id: 1,
+                innings: 1,
+                over_number: 5,
+                delivery_seq: 42,
+                predictions_scored: 25,
+                predictions_voided: 0
+            }
+        }
+    )
+    assert.deepEqual(
         normalizeIncomingDeliveryEvent({ type: 'error', detail: 'Match not found' }),
         { kind: 'error', detail: 'Match not found' }
     )

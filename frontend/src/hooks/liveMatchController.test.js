@@ -139,6 +139,22 @@ test('initial REST-to-WebSocket handoff, heartbeat, malformed event, and duplica
     sockets[0].receive({ type: 'heartbeat' })
     assert.equal(latestState.balls.length, 4)
 
+    // leaderboard_update does not add to balls, advance seq, trigger gap recovery, or alter match
+    sockets[0].receive({
+        type: 'leaderboard_update',
+        match_id: 'demo',
+        match_cycle_id: 1,
+        innings: 1,
+        over_number: 0,
+        delivery_seq: 42,
+        predictions_scored: 12,
+        predictions_voided: 0,
+        reason: 'over_scored'
+    })
+    assert.equal(latestState.balls.length, 4)
+    assert.equal(controller.getContiguousSeq(), 4)
+    assert.equal(replayCalls.length, 1)
+
     // Malformed JSON and invalid ball ignored cleanly
     sockets[0].receive('{not valid json')
     sockets[0].receive({ type: 'ball', seq: 'bad' })

@@ -215,6 +215,28 @@ class ConnectionManager:
             logger.info("Disconnecting slow WebSocket client on match_id=%s", match_id)
             await self.disconnect(sub, code=1008, reason="Slow consumer; reconnect with since")
 
+    async def broadcast_notification(self, match_id: str, event: dict[str, Any]) -> None:
+        """Push a non-ball notification (e.g. leaderboard_update) without altering ball seq."""
+        slow_clients: list[ClientSubscription] = []
+
+        async with self._lock:
+            subscribers = self._connections.get(match_id)
+            if not subscribers:
+                return
+
+            for sub in list(subscribers):
+                if sub.closed or sub.is_replaying:
+                    continue
+
+                try:
+                    sub.queue.put_nowait(event)
+                except asyncio.QueueFull:
+                    slow_clients.append(sub)
+
+        for sub in slow_clients:
+            logger.info("Disconnecting slow WebSocket client on match_id=%s", match_id)
+            await self.disconnect(sub, code=1008, reason="Slow consumer; reconnect with since")
+
     async def disconnect(
         self,
         sub: ClientSubscription,

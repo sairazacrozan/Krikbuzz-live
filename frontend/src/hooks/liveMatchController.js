@@ -175,7 +175,7 @@ export function createLiveMatchController({
             return
         }
 
-        if (normalized.kind === 'heartbeat') {
+        if (normalized.kind === 'heartbeat' || normalized.kind === 'leaderboard_update') {
             state.lastSyncedAt = nowFn()
             emit()
             return

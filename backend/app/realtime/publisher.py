@@ -21,6 +21,10 @@ class EventPublisher(ABC):
         """Publish a committed delivery event for match_id."""
 
     @abstractmethod
+    async def publish_event(self, match_id: str, event: dict[str, Any]) -> None:
+        """Publish a non-ball notification event (e.g., leaderboard_update) for match_id."""
+
+    @abstractmethod
     async def close(self) -> None:
         """Clean up any background publisher resources on shutdown."""
 
@@ -152,6 +156,10 @@ class InMemoryEventPublisher(EventPublisher):
         for item in to_broadcast:
             await self.manager.broadcast(match_id, item)
 
+    async def publish_event(self, match_id: str, event: dict[str, Any]) -> None:
+        """Broadcast a lightweight notification without touching ball reorder buffers."""
+        await self.manager.broadcast_notification(match_id, event)
+
     async def _flush_after_delay(self, match_id: str) -> None:
         try:
             await asyncio.sleep(self.reorder_flush_delay_seconds)
@@ -174,3 +182,20 @@ class InMemoryEventPublisher(EventPublisher):
                     await task
                 except asyncio.CancelledError:
                     pass
+
+
+async def publish_delivery_result(publisher: EventPublisher, result: Any) -> None:
+    """Publish the committed ball event followed by any leaderboard update notifications."""
+    from app.schemas.leaderboard import build_leaderboard_update_events
+    from app.schemas.match import serialize_ws_ball_event
+
+    match_id = result.ball.match_id
+    ws_event = serialize_ws_ball_event(
+        result.ball,
+        match=result.match,
+        committed_at=result.committed_at,
+    )
+    await publisher.publish_delivery(match_id, ws_event)
+
+    for notification in build_leaderboard_update_events(result):
+        await publisher.publish_event(match_id, notification)

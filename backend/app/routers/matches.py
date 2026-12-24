@@ -12,6 +12,7 @@ from app.database import get_db
 from app.models.ball import Ball
 from app.models.match import Match
 from app.models.user import User
+from app.realtime.publisher import publish_delivery_result
 from app.schemas.match import (
     BallReplayResponse,
     DeliveryEventPayload,
@@ -19,7 +20,6 @@ from app.schemas.match import (
     serialize_ball,
     serialize_delivery_event,
     serialize_match,
-    serialize_ws_ball_event,
 )
 from app.simulation.service import generate_next_delivery
 
@@ -107,19 +107,14 @@ def simulate_delivery(
 
     publisher = getattr(request.app.state, "publisher", None)
     if publisher is not None and result is not None:
-        ws_event = serialize_ws_ball_event(
-            result.ball,
-            match=result.match,
-            committed_at=result.committed_at,
-        )
         try:
-            anyio.from_thread.run(publisher.publish_delivery, match_id, ws_event)
+            anyio.from_thread.run(publish_delivery_result, publisher, result)
         except RuntimeError:
             loop = getattr(request.app.state, "event_loop", None)
             if loop is not None and loop.is_running():
                 loop.call_soon_threadsafe(
                     loop.create_task,
-                    publisher.publish_delivery(match_id, ws_event),
+                    publish_delivery_result(publisher, result),
                 )
 
     return serialize_delivery_event(result)

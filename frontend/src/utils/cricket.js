@@ -239,6 +239,10 @@ export function normalizeIncomingDeliveryEvent(payload) {
         return { kind: 'heartbeat' }
     }
 
+    if (payload.type === 'leaderboard_update') {
+        return { kind: 'leaderboard_update', event: payload }
+    }
+
     if (payload.type === 'error') {
         return {
             kind: 'error',

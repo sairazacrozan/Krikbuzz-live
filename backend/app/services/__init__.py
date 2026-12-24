@@ -18,7 +18,13 @@ _SCORING_EXPORTS = {
     "score_predictions_for_delivery",
 }
 
-__all__ = sorted(_PREDICTION_EXPORTS | _SCORING_EXPORTS)
+_LEADERBOARD_EXPORTS = {
+    "calculate_accuracy",
+    "get_match_leaderboard",
+    "get_personal_leaderboard_stats",
+}
+
+__all__ = sorted(_PREDICTION_EXPORTS | _SCORING_EXPORTS | _LEADERBOARD_EXPORTS)
 
 
 def __getattr__(name: str) -> Any:
@@ -32,4 +38,8 @@ def __getattr__(name: str) -> Any:
         from app.services import scoring_service
 
         return getattr(scoring_service, name)
+    if name in _LEADERBOARD_EXPORTS:
+        from app.services import leaderboard_service
+
+        return getattr(leaderboard_service, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
