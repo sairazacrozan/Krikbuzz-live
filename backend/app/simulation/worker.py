@@ -116,6 +116,7 @@ class DemoMatchSimulator:
                             event = serialize_ws_ball_event(
                                 result.ball,
                                 match=result.match,
+                                committed_at=result.committed_at,
                             )
                             await self.publisher.publish_delivery(self.match_id, event)
                         sleep_for = max(

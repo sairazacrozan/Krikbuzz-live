@@ -72,18 +72,16 @@ class ConnectionManager:
         )
         return sub
 
-    async def stream_replay_and_handoff(
+    async def send_replay_chunk(
         self,
         sub: ClientSubscription,
         replay_events: list[dict[str, Any]],
-        gap_fetcher=None,
-    ) -> bool:
-        """Send historical replay with backpressure, then atomically drain buffered live events."""
-        high_watermark = sub.last_enqueued_seq
-
+        high_watermark: int,
+    ) -> tuple[bool, int]:
+        """Stream one bounded replay batch through the client's single writer queue."""
         for event in replay_events:
             if sub.closed:
-                return False
+                return False, high_watermark
             seq = int(event["seq"])
             if seq <= high_watermark:
                 continue
@@ -95,16 +93,25 @@ class ConnectionManager:
                 high_watermark = seq
             except (TimeoutError, asyncio.CancelledError):
                 await self.disconnect(sub, code=1008, reason="Slow consumer; reconnect with since")
-                return False
+                return False, high_watermark
 
-        if replay_events:
+        return True, high_watermark
+
+    async def finalize_replay_handoff(
+        self,
+        sub: ClientSubscription,
+        high_watermark: int,
+        had_replay_events: bool,
+        gap_fetcher=None,
+    ) -> bool:
+        """Drain replay queue, recover any gap, and atomically transition to live streaming."""
+        if had_replay_events:
             try:
                 await asyncio.wait_for(sub.queue.join(), timeout=self.send_timeout_seconds)
             except TimeoutError:
                 await self.disconnect(sub, code=1008, reason="Slow consumer; reconnect with since")
                 return False
 
-        # Check if buffered events contain a sequence gap beyond high_watermark
         if gap_fetcher is not None:
             async with self._lock:
                 buffered_seqs = [int(item["seq"]) for item in sub.replay_buffer]
@@ -112,17 +119,13 @@ class ConnectionManager:
             if has_gap:
                 try:
                     catchup_events = await asyncio.to_thread(gap_fetcher, sub.match_id, high_watermark)
-                    for event in catchup_events:
-                        if sub.closed:
-                            return False
-                        seq = int(event["seq"])
-                        if seq <= high_watermark:
-                            continue
-                        await asyncio.wait_for(
-                            sub.queue.put(event),
-                            timeout=self.send_timeout_seconds,
-                        )
-                        high_watermark = seq
+                    ok, high_watermark = await self.send_replay_chunk(
+                        sub,
+                        catchup_events,
+                        high_watermark,
+                    )
+                    if not ok:
+                        return False
                     if catchup_events:
                         await asyncio.wait_for(sub.queue.join(), timeout=self.send_timeout_seconds)
                 except (TimeoutError, asyncio.CancelledError):
@@ -156,6 +159,27 @@ class ConnectionManager:
             return False
 
         return True
+
+    async def stream_replay_and_handoff(
+        self,
+        sub: ClientSubscription,
+        replay_events: list[dict[str, Any]],
+        gap_fetcher=None,
+    ) -> bool:
+        """Send historical replay with backpressure, then atomically drain buffered live events."""
+        ok, high_watermark = await self.send_replay_chunk(
+            sub,
+            replay_events,
+            sub.last_enqueued_seq,
+        )
+        if not ok:
+            return False
+        return await self.finalize_replay_handoff(
+            sub,
+            high_watermark,
+            had_replay_events=bool(replay_events),
+            gap_fetcher=gap_fetcher,
+        )
 
     async def broadcast(self, match_id: str, event: dict[str, Any]) -> None:
         """Push a committed event to all subscribers for match_id without blocking."""

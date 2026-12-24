@@ -1,21 +1,26 @@
 import asyncio
 from contextlib import contextmanager
 import logging
+import os
 
-from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
-from app.database import SessionLocal, get_db
+from app.core.dependencies import require_admin
+from app.database import SessionLocal, engine, get_db
 from app.models.ball import Ball
 from app.models.match import Match
+from app.models.user import User
 from app.realtime.manager import ConnectionManager
 from app.schemas.match import serialize_ws_ball_event
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["WebSocket"])
+
+REPLAY_CHUNK_SIZE = 200
 
 
 @contextmanager
@@ -42,8 +47,9 @@ def _load_match_and_replay_sync(
     match_id: str,
     since: int,
     statement_timeout_ms: int,
+    limit: int | None = None,
 ) -> tuple[bool, list[dict]]:
-    """Verify match existence and fetch every persisted ball with seq > since."""
+    """Verify match existence and fetch persisted balls with seq > since."""
     with _open_db_session(app) as db:
         dialect_name = db.bind.dialect.name if db.bind is not None else ""
         if dialect_name == "postgresql":
@@ -56,11 +62,15 @@ def _load_match_and_replay_sync(
         if exists is None:
             return False, []
 
-        balls = db.scalars(
+        stmt = (
             select(Ball)
             .where(Ball.match_id == match_id, Ball.seq > since)
             .order_by(Ball.seq.asc())
-        ).all()
+        )
+        if limit is not None:
+            stmt = stmt.limit(limit)
+
+        balls = db.scalars(stmt).all()
 
         # Historical replay preserves each ball's original snapshot (match=None).
         return True, [serialize_ws_ball_event(ball) for ball in balls]
@@ -146,16 +156,38 @@ async def match_websocket(websocket: WebSocket):
     sub = await manager.register(websocket, match_id=match_id, since=since)
 
     try:
-        still_exists, replay_events = await asyncio.to_thread(
-            _load_match_and_replay_sync,
-            websocket.app,
-            match_id,
-            since,
-            settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
-        )
-        if not still_exists:
-            await manager.disconnect(sub, code=1008, reason="Match not found")
-            return
+        high_watermark = since
+        had_replay_events = False
+        cursor = since
+
+        while not sub.closed:
+            still_exists, chunk = await asyncio.to_thread(
+                _load_match_and_replay_sync,
+                websocket.app,
+                match_id,
+                cursor,
+                settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
+                REPLAY_CHUNK_SIZE,
+            )
+            if not still_exists:
+                await manager.disconnect(sub, code=1008, reason="Match not found")
+                return
+
+            if not chunk:
+                break
+
+            had_replay_events = True
+            ok, high_watermark = await manager.send_replay_chunk(
+                sub,
+                chunk,
+                high_watermark,
+            )
+            if not ok:
+                return
+
+            cursor = high_watermark
+            if len(chunk) < REPLAY_CHUNK_SIZE:
+                break
 
         def _gap_fetcher(target_match_id: str, since_seq: int) -> list[dict]:
             _, events = _load_match_and_replay_sync(
@@ -166,9 +198,10 @@ async def match_websocket(websocket: WebSocket):
             )
             return events
 
-        ready = await manager.stream_replay_and_handoff(
+        ready = await manager.finalize_replay_handoff(
             sub,
-            replay_events,
+            high_watermark,
+            had_replay_events=had_replay_events,
             gap_fetcher=_gap_fetcher,
         )
         if not ready:
@@ -186,3 +219,25 @@ async def match_websocket(websocket: WebSocket):
         logger.exception("Unexpected WebSocket error for matchId=%s", match_id)
     finally:
         await manager.disconnect(sub)
+
+
+@router.get("/api/realtime/stats")
+async def realtime_stats(
+    request: Request,
+    _current_user: User = Depends(require_admin),
+):
+    """Administrator-only runtime metrics for WebSocket and DB pool monitoring."""
+    manager: ConnectionManager | None = getattr(
+        request.app.state,
+        "connection_manager",
+        None,
+    )
+    active_connections = await manager.active_connection_count() if manager is not None else 0
+    pool = engine.pool
+    return {
+        "server_pid": os.getpid(),
+        "active_websocket_connections": active_connections,
+        "db_pool_checked_out": pool.checkedout() if hasattr(pool, "checkedout") else None,
+        "db_pool_size": pool.size() if hasattr(pool, "size") else None,
+        "db_pool_overflow": pool.overflow() if hasattr(pool, "overflow") else None,
+    }

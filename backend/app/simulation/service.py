@@ -23,6 +23,7 @@ class DeliveryResult:
     ball: Ball
     match: Match
     started_new_cycle: bool
+    committed_at: datetime
 
 
 def ensure_demo_match_seeded(db: Session) -> tuple[Match, bool]:
@@ -152,6 +153,7 @@ def generate_next_delivery(
         ball = apply_delivery_to_match(match, chosen_outcome)
         db.add(ball)
         db.commit()
+        committed_at = datetime.now(timezone.utc)
         _ = (ball.created_at, match.updated_at)
     except Exception:
         db.rollback()
@@ -161,4 +163,5 @@ def generate_next_delivery(
         ball=ball,
         match=match,
         started_new_cycle=started_new_cycle,
+        committed_at=committed_at,
     )

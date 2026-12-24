@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
     SIMULATOR_ENABLED: bool = True
+    SIMULATOR_MATCH_ID: str = "demo"
     SIMULATOR_INTERVAL_SECONDS: float = 2.0
     SIMULATOR_LOCK_TIMEOUT_MS: int = 3000
     SIMULATOR_STATEMENT_TIMEOUT_MS: int = 5000

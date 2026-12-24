@@ -107,7 +107,11 @@ def simulate_delivery(
 
     publisher = getattr(request.app.state, "publisher", None)
     if publisher is not None and result is not None:
-        ws_event = serialize_ws_ball_event(result.ball, match=result.match)
+        ws_event = serialize_ws_ball_event(
+            result.ball,
+            match=result.match,
+            committed_at=result.committed_at,
+        )
         try:
             anyio.from_thread.run(publisher.publish_delivery, match_id, ws_event)
         except RuntimeError:

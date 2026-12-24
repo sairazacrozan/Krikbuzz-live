@@ -92,6 +92,7 @@ class WebSocketBallEvent(BallResponse):
     """WebSocket ball event reusing BallResponse fields with top-level type='ball'."""
 
     type: Literal["ball"] = "ball"
+    committed_at: datetime | None = None
     match: MatchResponse | None = None
 
 
@@ -176,6 +177,7 @@ def serialize_delivery_event(result: DeliveryResult) -> DeliveryEventPayload:
 def serialize_ws_ball_event(
     ball: Ball,
     match: Match | None = None,
+    committed_at: datetime | None = None,
 ) -> dict:
     """Serialize a Ball into the WebSocket JSON contract (omitting match on replay)."""
     ball_data = serialize_ball(ball).model_dump(mode="json")
@@ -183,6 +185,8 @@ def serialize_ws_ball_event(
         "type": "ball",
         **ball_data,
     }
+    if committed_at is not None:
+        payload["committed_at"] = committed_at.isoformat()
     if match is not None:
         payload["match"] = serialize_match(match).model_dump(mode="json")
     return payload

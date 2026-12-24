@@ -67,6 +67,7 @@ async def lifespan(application: FastAPI):
     simulator = DemoMatchSimulator(
         session_factory=SessionLocal,
         engine=engine,
+        match_id=settings.SIMULATOR_MATCH_ID,
         interval_seconds=settings.SIMULATOR_INTERVAL_SECONDS,
         lock_timeout_ms=settings.SIMULATOR_LOCK_TIMEOUT_MS,
         statement_timeout_ms=settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
@@ -75,7 +76,8 @@ async def lifespan(application: FastAPI):
     application.state.simulator = simulator
 
     if settings.SIMULATOR_ENABLED:
-        await asyncio.to_thread(_seed_demo_sync)
+        if settings.SIMULATOR_MATCH_ID == "demo":
+            await asyncio.to_thread(_seed_demo_sync)
         await simulator.start()
 
     try:
