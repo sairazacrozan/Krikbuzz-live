@@ -137,6 +137,65 @@ class RealtimeHubUnitTests(unittest.IsolatedAsyncioTestCase):
         await publisher.close()
         await manager.shutdown()
 
+    async def test_delayed_lower_seq_beyond_flush_delay_recovers_via_db(self):
+        manager = ConnectionManager(max_queue_size=16, send_timeout_seconds=1.0)
+        db_rows = [
+            {"type": "ball", "seq": 1, "match_id": "demo"},
+            {"type": "ball", "seq": 2, "match_id": "demo"},
+            {"type": "ball", "seq": 3, "match_id": "demo"},
+        ]
+
+        def fake_replay_fetcher(match_id: str, since_seq: int) -> list[dict]:
+            return [row for row in db_rows if row["match_id"] == match_id and row["seq"] > since_seq]
+
+        publisher = InMemoryEventPublisher(
+            manager,
+            reorder_flush_delay_seconds=0.05,
+            replay_fetcher=fake_replay_fetcher,
+        )
+        ws = _FakeWebSocket()
+        sub = await manager.register(ws, "demo", since=0)
+        await manager.stream_replay_and_handoff(sub, [])
+
+        await publisher.publish_delivery("demo", db_rows[0])
+        # Higher seq=3 arrives first while seq=2 thread is delayed past 50ms flush window
+        await publisher.publish_delivery("demo", db_rows[2])
+        await asyncio.sleep(0.12)
+        # Delayed thread now publishes seq=2 -> must be deduplicated cleanly without gap
+        await publisher.publish_delivery("demo", db_rows[1])
+        await asyncio.sleep(0.05)
+
+        self.assertEqual([item["seq"] for item in ws.sent], [1, 2, 3])
+        await publisher.close()
+        await manager.shutdown()
+
+    async def test_replay_handoff_recovers_gap_in_replay_buffer(self):
+        manager = ConnectionManager(max_queue_size=16, send_timeout_seconds=1.0)
+        ws = _FakeWebSocket()
+        sub = await manager.register(ws, "demo", since=0)
+
+        # Replay buffer missed seq=3 and captured seq=4; gap_fetcher recovers seq=3
+        await manager.broadcast("demo", {"type": "ball", "seq": 4, "match_id": "demo"})
+
+        def gap_fetcher(_match_id: str, since_seq: int) -> list[dict]:
+            all_events = [
+                {"type": "ball", "seq": 2, "match_id": "demo"},
+                {"type": "ball", "seq": 3, "match_id": "demo"},
+                {"type": "ball", "seq": 4, "match_id": "demo"},
+            ]
+            return [e for e in all_events if e["seq"] > since_seq]
+
+        ok = await manager.stream_replay_and_handoff(
+            sub,
+            [{"type": "ball", "seq": 2, "match_id": "demo"}],
+            gap_fetcher=gap_fetcher,
+        )
+        self.assertTrue(ok)
+        await asyncio.sleep(0.05)
+
+        self.assertEqual([item["seq"] for item in ws.sent], [2, 3, 4])
+        await manager.shutdown()
+
 
 class LiveWebSocketServerTests(unittest.IsolatedAsyncioTestCase):
     """Real TCP Uvicorn + websockets integration tests on an isolated SQLite DB."""

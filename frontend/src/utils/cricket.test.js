@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+    advanceContiguousSeq,
+    buildMatchWebSocketUrl,
+    calculateReconnectDelayMs,
     formatBallDescription,
     getChaseSummary,
     getDeliveryBadge,
+    isNewerMatchState,
     mergeDeliveries,
     normalizeIncomingDeliveryEvent
 } from './cricket.js'
@@ -56,12 +60,21 @@ test('mergeDeliveries deduplicates by match_id and seq in ascending order', () =
     assert.deepEqual(merged.map(b => b.seq), [1, 2, 3])
 })
 
-test('normalizeIncomingDeliveryEvent supports REST and future Phase 4 WebSocket payloads', () => {
+test('normalizeIncomingDeliveryEvent handles REST, WS ball, heartbeat, error, and malformed payloads', () => {
+    const validFields = {
+        match_id: 'demo',
+        innings: 1,
+        score_runs: 10,
+        score_wickets: 0,
+        score_legal_balls: 4
+    }
+
     const restEvent = normalizeIncomingDeliveryEvent({
         event: 'delivery',
-        ball: { match_id: 'demo', seq: 10, total_runs: 6 },
+        ball: { ...validFields, seq: 10, total_runs: 6 },
         match: { id: 'demo', latest_seq: 10 }
     })
+    assert.equal(restEvent.kind, 'ball')
     assert.equal(restEvent.seq, 10)
     assert.equal(restEvent.ball.total_runs, 6)
     assert.equal(restEvent.match.latest_seq, 10)
@@ -69,12 +82,74 @@ test('normalizeIncomingDeliveryEvent supports REST and future Phase 4 WebSocket 
     const wsEvent = normalizeIncomingDeliveryEvent({
         type: 'ball',
         seq: 11,
-        match_id: 'demo',
+        ...validFields,
         total_runs: 1
     })
+    assert.equal(wsEvent.kind, 'ball')
     assert.equal(wsEvent.seq, 11)
     assert.equal(wsEvent.ball.seq, 11)
-    assert.equal(wsEvent.ball.total_runs, 1)
+    assert.equal(wsEvent.match, null)
+
+    assert.deepEqual(normalizeIncomingDeliveryEvent({ type: 'heartbeat' }), { kind: 'heartbeat' })
+    assert.deepEqual(
+        normalizeIncomingDeliveryEvent({ type: 'error', detail: 'Match not found' }),
+        { kind: 'error', detail: 'Match not found' }
+    )
+    assert.equal(normalizeIncomingDeliveryEvent({ type: 'ball', seq: 'bad' }), null)
+    assert.equal(normalizeIncomingDeliveryEvent({ type: 'ball', seq: 1 }), null)
+    assert.equal(normalizeIncomingDeliveryEvent(null), null)
+})
+
+test('buildMatchWebSocketUrl derives ws/wss from VITE_API_URL, VITE_WS_URL, or window.location', () => {
+    assert.equal(
+        buildMatchWebSocketUrl('demo', 0, { VITE_API_URL: 'http://127.0.0.1:8000' }),
+        'ws://127.0.0.1:8000/ws?matchId=demo&since=0'
+    )
+    assert.equal(
+        buildMatchWebSocketUrl('demo', 42, { VITE_API_URL: 'https://api.krikbuzz.live/' }),
+        'wss://api.krikbuzz.live/ws?matchId=demo&since=42'
+    )
+    assert.equal(
+        buildMatchWebSocketUrl('demo', 5, {
+            VITE_API_URL: 'https://api.krikbuzz.live',
+            VITE_WS_URL: 'wss://realtime.krikbuzz.live/'
+        }),
+        'wss://realtime.krikbuzz.live/ws?matchId=demo&since=5'
+    )
+    assert.equal(
+        buildMatchWebSocketUrl('demo', 3, {}, { protocol: 'https:', host: 'krikbuzz.live' }),
+        'wss://krikbuzz.live/ws?matchId=demo&since=3'
+    )
+})
+
+test('calculateReconnectDelayMs applies exponential backoff capped at 15s with jitter', () => {
+    assert.equal(calculateReconnectDelayMs(0, () => 0.5), 1000)
+    assert.equal(calculateReconnectDelayMs(1, () => 0.5), 2000)
+    assert.equal(calculateReconnectDelayMs(2, () => 0.5), 4000)
+    assert.equal(calculateReconnectDelayMs(3, () => 0.5), 8000)
+    assert.equal(calculateReconnectDelayMs(4, () => 0.5), 15000)
+    assert.equal(calculateReconnectDelayMs(8, () => 1.0), 15000)
+})
+
+test('advanceContiguousSeq stops before missing gaps and isNewerMatchState rejects stale state', () => {
+    assert.equal(
+        advanceContiguousSeq(10, [{ seq: 11 }, { seq: 12 }, { seq: 14 }]),
+        12
+    )
+    assert.equal(
+        isNewerMatchState(
+            { match_cycle_id: 1, latest_seq: 15 },
+            { match_cycle_id: 1, latest_seq: 14 }
+        ),
+        false
+    )
+    assert.equal(
+        isNewerMatchState(
+            { match_cycle_id: 1, latest_seq: 15 },
+            { match_cycle_id: 2, latest_seq: 15 }
+        ),
+        true
+    )
 })
 
 test('getChaseSummary computes runs needed and legal balls remaining only during chase', () => {

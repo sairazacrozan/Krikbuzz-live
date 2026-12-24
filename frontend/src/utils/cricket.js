@@ -215,32 +215,163 @@ export function mergeDeliveries(existingBalls, incomingBalls, maxBalls = 60) {
     return sorted
 }
 
+export function isValidBallRecord(ball) {
+    return Boolean(
+        ball &&
+        typeof ball === 'object' &&
+        typeof ball.match_id === 'string' &&
+        ball.match_id.length > 0 &&
+        Number.isInteger(ball.seq) &&
+        ball.seq >= 1 &&
+        Number.isInteger(ball.innings) &&
+        typeof ball.score_runs === 'number' &&
+        typeof ball.score_wickets === 'number' &&
+        typeof ball.score_legal_balls === 'number'
+    )
+}
+
 export function normalizeIncomingDeliveryEvent(payload) {
     if (!payload || typeof payload !== 'object') {
         return null
     }
 
-    // Current REST contract: { event: "delivery", started_new_cycle, ball, match }
-    if (payload.event === 'delivery' && payload.ball) {
+    if (payload.type === 'heartbeat') {
+        return { kind: 'heartbeat' }
+    }
+
+    if (payload.type === 'error') {
         return {
-            seq: Number(payload.ball.seq),
+            kind: 'error',
+            detail: typeof payload.detail === 'string' && payload.detail.trim()
+                ? payload.detail
+                : 'Live stream error.'
+        }
+    }
+
+    // Current REST simulation envelope: { event: "delivery", started_new_cycle, ball, match }
+    if (payload.event === 'delivery' && isValidBallRecord(payload.ball)) {
+        return {
+            kind: 'ball',
+            seq: payload.ball.seq,
             ball: payload.ball,
             match: payload.match || null
         }
     }
 
-    // Future Phase 4 WebSocket contract: { type: "ball", seq: number, ball?, match?, ... }
+    // Phase 4 WebSocket contract: { type: "ball", seq: number, ..., match? }
     if (payload.type === 'ball' && Number.isInteger(payload.seq)) {
-        const ball = payload.ball
+        const candidateBall = payload.ball
             ? { ...payload.ball, seq: payload.seq }
             : { ...payload, seq: payload.seq }
+        delete candidateBall.type
+        delete candidateBall.match
+
+        if (!isValidBallRecord(candidateBall)) {
+            return null
+        }
 
         return {
+            kind: 'ball',
             seq: payload.seq,
-            ball,
+            ball: candidateBall,
             match: payload.match || null
         }
     }
 
     return null
+}
+
+export function isNewerMatchState(currentMatch, candidateMatch) {
+    if (!candidateMatch || typeof candidateMatch !== 'object') {
+        return false
+    }
+
+    if (!currentMatch) {
+        return true
+    }
+
+    if (candidateMatch.match_cycle_id !== currentMatch.match_cycle_id) {
+        return candidateMatch.match_cycle_id > currentMatch.match_cycle_id
+    }
+
+    if (candidateMatch.latest_seq !== currentMatch.latest_seq) {
+        return candidateMatch.latest_seq > currentMatch.latest_seq
+    }
+
+    if (candidateMatch.updated_at && currentMatch.updated_at) {
+        return candidateMatch.updated_at >= currentMatch.updated_at
+    }
+
+    return true
+}
+
+export function advanceContiguousSeq(currentContiguousSeq, sortedBalls) {
+    let cursor = Math.max(0, Number(currentContiguousSeq) || 0)
+
+    for (const ball of sortedBalls) {
+        if (!ball || !Number.isInteger(ball.seq)) {
+            continue
+        }
+        if (ball.seq === cursor + 1) {
+            cursor = ball.seq
+        } else if (ball.seq > cursor + 1) {
+            break
+        }
+    }
+
+    return cursor
+}
+
+function toWebSocketBase(rawUrl) {
+    const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '')
+    if (!trimmed) {
+        return ''
+    }
+
+    if (trimmed.startsWith('https://')) {
+        return `wss://${trimmed.slice('https://'.length)}`
+    }
+
+    if (trimmed.startsWith('http://')) {
+        return `ws://${trimmed.slice('http://'.length)}`
+    }
+
+    if (trimmed.startsWith('wss://') || trimmed.startsWith('ws://')) {
+        return trimmed
+    }
+
+    return ''
+}
+
+export function buildMatchWebSocketUrl(
+    matchId = 'demo',
+    since = 0,
+    env = import.meta.env || {},
+    locationObj = globalThis.window?.location
+) {
+    let wsBase = toWebSocketBase(env?.VITE_WS_URL)
+
+    if (!wsBase) {
+        wsBase = toWebSocketBase(env?.VITE_API_URL)
+    }
+
+    if (!wsBase && locationObj?.host) {
+        const protocol = locationObj.protocol === 'https:' ? 'wss:' : 'ws:'
+        wsBase = `${protocol}//${locationObj.host}`
+    }
+
+    const safeSince = Math.max(0, Number.isInteger(since) ? since : 0)
+    const params = new URLSearchParams({
+        matchId: String(matchId),
+        since: String(safeSince)
+    })
+
+    return `${wsBase}/ws?${params.toString()}`
+}
+
+export function calculateReconnectDelayMs(attempt, randomFn = Math.random) {
+    const safeAttempt = Math.max(0, Math.floor(Number(attempt) || 0))
+    const baseDelay = Math.min(15000, 1000 * (2 ** Math.min(safeAttempt, 4)))
+    const jitterMultiplier = 0.8 + randomFn() * 0.4
+    return Math.min(15000, Math.max(500, Math.round(baseDelay * jitterMultiplier)))
 }

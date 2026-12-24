@@ -4,13 +4,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select, text
 
 from app.config import settings
 from app.database import SessionLocal, engine
+from app.models.ball import Ball
+from app.models.match import Match
 from app.realtime import ConnectionManager, InMemoryEventPublisher
 from app.routers.auth import router as auth_router
 from app.routers.matches import router as matches_router
-from app.routers.ws import router as ws_router
+from app.routers.ws import _open_db_session, router as ws_router
+from app.schemas.match import serialize_ws_ball_event
 from app.seed import seed_demo_match
 from app.simulation.worker import DemoMatchSimulator
 
@@ -20,8 +24,37 @@ def _seed_demo_sync() -> None:
         seed_demo_match(db)
 
 
+def _fetch_committed_gap_events_sync(match_id: str, since_seq: int) -> list[dict]:
+    """Recover committed deliveries from DB when publisher detects a sequence gap."""
+    with _open_db_session(app) as db:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.execute(
+                text("SELECT set_config('statement_timeout', :stmt_ms, true)"),
+                {"stmt_ms": f"{max(100, int(settings.SIMULATOR_STATEMENT_TIMEOUT_MS))}ms"},
+            )
+        match = db.get(Match, match_id)
+        balls = db.scalars(
+            select(Ball)
+            .where(Ball.match_id == match_id, Ball.seq > since_seq)
+            .order_by(Ball.seq.asc())
+        ).all()
+        if not balls:
+            return []
+        last_seq = balls[-1].seq
+        return [
+            serialize_ws_ball_event(
+                ball,
+                match=match if (match is not None and ball.seq == last_seq) else None,
+            )
+            for ball in balls
+        ]
+
+
 connection_manager = ConnectionManager()
-event_publisher = InMemoryEventPublisher(connection_manager)
+event_publisher = InMemoryEventPublisher(
+    connection_manager,
+    replay_fetcher=_fetch_committed_gap_events_sync,
+)
 
 
 @asynccontextmanager

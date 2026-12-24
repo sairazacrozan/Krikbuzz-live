@@ -76,6 +76,7 @@ class ConnectionManager:
         self,
         sub: ClientSubscription,
         replay_events: list[dict[str, Any]],
+        gap_fetcher=None,
     ) -> bool:
         """Send historical replay with backpressure, then atomically drain buffered live events."""
         high_watermark = sub.last_enqueued_seq
@@ -102,6 +103,31 @@ class ConnectionManager:
             except TimeoutError:
                 await self.disconnect(sub, code=1008, reason="Slow consumer; reconnect with since")
                 return False
+
+        # Check if buffered events contain a sequence gap beyond high_watermark
+        if gap_fetcher is not None:
+            async with self._lock:
+                buffered_seqs = [int(item["seq"]) for item in sub.replay_buffer]
+            has_gap = bool(buffered_seqs) and min(buffered_seqs) > high_watermark + 1
+            if has_gap:
+                try:
+                    catchup_events = await asyncio.to_thread(gap_fetcher, sub.match_id, high_watermark)
+                    for event in catchup_events:
+                        if sub.closed:
+                            return False
+                        seq = int(event["seq"])
+                        if seq <= high_watermark:
+                            continue
+                        await asyncio.wait_for(
+                            sub.queue.put(event),
+                            timeout=self.send_timeout_seconds,
+                        )
+                        high_watermark = seq
+                    if catchup_events:
+                        await asyncio.wait_for(sub.queue.join(), timeout=self.send_timeout_seconds)
+                except (TimeoutError, asyncio.CancelledError):
+                    await self.disconnect(sub, code=1008, reason="Slow consumer; reconnect with since")
+                    return False
 
         slow_client = False
         async with self._lock:

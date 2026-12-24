@@ -157,7 +157,20 @@ async def match_websocket(websocket: WebSocket):
             await manager.disconnect(sub, code=1008, reason="Match not found")
             return
 
-        ready = await manager.stream_replay_and_handoff(sub, replay_events)
+        def _gap_fetcher(target_match_id: str, since_seq: int) -> list[dict]:
+            _, events = _load_match_and_replay_sync(
+                websocket.app,
+                target_match_id,
+                since_seq,
+                settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
+            )
+            return events
+
+        ready = await manager.stream_replay_and_handoff(
+            sub,
+            replay_events,
+            gap_fetcher=_gap_fetcher,
+        )
         if not ready:
             return
 

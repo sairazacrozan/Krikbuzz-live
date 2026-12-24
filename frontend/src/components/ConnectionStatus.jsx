@@ -2,7 +2,7 @@ import { RefreshCw, Wifi, WifiOff } from 'lucide-react'
 
 const STATE_CONFIG = {
     live: {
-        label: 'Live',
+        label: 'Live WebSocket',
         tone: 'live'
     },
     connecting: {
@@ -14,7 +14,7 @@ const STATE_CONFIG = {
         tone: 'reconnecting'
     },
     offline: {
-        label: 'Disconnected',
+        label: 'Offline',
         tone: 'offline'
     }
 }
@@ -25,7 +25,7 @@ export default function ConnectionStatus({
     onRetry
 }) {
     const config = STATE_CONFIG[connectionState] || STATE_CONFIG.connecting
-    const showRetry = connectionState === 'reconnecting' || connectionState === 'offline' || isStale
+    const showRetry = connectionState !== 'live' || isStale
 
     return (
         <div className="connection-status-group" role="status" aria-live="polite">
@@ -39,8 +39,8 @@ export default function ConnectionStatus({
             </span>
 
             {isStale && (
-                <span className="stale-badge" title="Scoreboard may be behind live play">
-                    Stale data
+                <span className="stale-badge" title="No recent live ball progression">
+                    Stale match data
                 </span>
             )}
 
@@ -49,7 +49,7 @@ export default function ConnectionStatus({
                     type="button"
                     className="retry-chip"
                     onClick={onRetry}
-                    aria-label="Retry live connection"
+                    aria-label="Retry live WebSocket connection"
                 >
                     <RefreshCw size={13} aria-hidden="true" />
                     <span>Retry</span>

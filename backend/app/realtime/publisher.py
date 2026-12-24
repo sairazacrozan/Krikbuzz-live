@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from app.realtime.manager import ConnectionManager
 
@@ -32,9 +32,11 @@ class InMemoryEventPublisher(EventPublisher):
         self,
         manager: ConnectionManager,
         reorder_flush_delay_seconds: float = 0.15,
+        replay_fetcher: Callable[[str, int], list[dict[str, Any]]] | None = None,
     ) -> None:
         self.manager = manager
         self.reorder_flush_delay_seconds = max(0.02, float(reorder_flush_delay_seconds))
+        self.replay_fetcher = replay_fetcher
         self._lock = asyncio.Lock()
         self._last_published_seq: dict[str, int] = {}
         self._pending: dict[str, dict[int, dict[str, Any]]] = {}
@@ -52,7 +54,7 @@ class InMemoryEventPublisher(EventPublisher):
                 ready_to_broadcast.append(event)
                 ready_to_broadcast.extend(self._pop_consecutive_locked(match_id, seq))
             elif seq <= last_seq:
-                # Duplicate or already-published delivery
+                # Duplicate or already-published/DB-recovered delivery
                 return
             else:
                 # Concurrent publisher committed a higher seq slightly earlier; buffer briefly
@@ -97,18 +99,46 @@ class InMemoryEventPublisher(EventPublisher):
     async def _flush_after_delay(self, match_id: str) -> None:
         try:
             await asyncio.sleep(self.reorder_flush_delay_seconds)
+
+            async with self._lock:
+                since_seq = self._last_published_seq.get(match_id, 0)
+
+            recovered: list[dict[str, Any]] = []
+            if self.replay_fetcher is not None:
+                try:
+                    recovered = await asyncio.to_thread(
+                        self.replay_fetcher,
+                        match_id,
+                        since_seq,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Failed DB gap recovery during reorder flush for match_id=%s",
+                        match_id,
+                    )
+
             to_broadcast: list[dict[str, Any]] = []
 
             async with self._lock:
                 self._flush_tasks.pop(match_id, None)
-                match_pending = self._pending.pop(match_id, None)
-                if match_pending:
-                    for seq in sorted(match_pending.keys()):
-                        to_broadcast.append(match_pending[seq])
-                        self._last_published_seq[match_id] = max(
-                            self._last_published_seq.get(match_id, 0),
-                            seq,
-                        )
+                match_pending = self._pending.pop(match_id, None) or {}
+                current_last = self._last_published_seq.get(match_id, 0)
+
+                merged: dict[int, dict[str, Any]] = {}
+                for item in recovered:
+                    item_seq = int(item["seq"])
+                    if item_seq > current_last:
+                        merged[item_seq] = item
+                for item_seq, item in match_pending.items():
+                    if item_seq > current_last:
+                        merged.setdefault(item_seq, item)
+
+                for seq in sorted(merged.keys()):
+                    to_broadcast.append(merged[seq])
+                    self._last_published_seq[match_id] = max(
+                        self._last_published_seq.get(match_id, 0),
+                        seq,
+                    )
 
             for item in to_broadcast:
                 await self.manager.broadcast(match_id, item)
