@@ -1,17 +1,35 @@
-from app.services.prediction_service import (
-    DuplicatePredictionError,
-    MatchNotFoundError,
-    PredictionClosedError,
-    create_prediction,
-    get_prediction_eligibility,
-    list_user_predictions,
-)
+from typing import Any
 
-__all__ = [
+_PREDICTION_EXPORTS = {
     "DuplicatePredictionError",
     "MatchNotFoundError",
     "PredictionClosedError",
     "create_prediction",
     "get_prediction_eligibility",
     "list_user_predictions",
-]
+}
+
+_SCORING_EXPORTS = {
+    "OverScoringSummary",
+    "calculate_prediction_points",
+    "determine_actual_bucket",
+    "is_over_completed",
+    "reconcile_pending_predictions",
+    "score_predictions_for_delivery",
+}
+
+__all__ = sorted(_PREDICTION_EXPORTS | _SCORING_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    # Lazily resolve service exports so importing `app.services.*` before `app.schemas.*`
+    # or `app.simulation.*` cannot trigger an eager package-level circular import.
+    if name in _PREDICTION_EXPORTS:
+        from app.services import prediction_service
+
+        return getattr(prediction_service, name)
+    if name in _SCORING_EXPORTS:
+        from app.services import scoring_service
+
+        return getattr(scoring_service, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.ball import Ball
 from app.models.match import Match, MatchStatus
 from app.seed import DEMO_MATCH_ID, seed_demo_match
+from app.services.scoring_service import OverScoringSummary, score_predictions_for_delivery
 from app.simulation.generator import generate_random_delivery_outcome
 from app.simulation.rules import (
     DeliveryOutcome,
@@ -24,6 +25,7 @@ class DeliveryResult:
     match: Match
     started_new_cycle: bool
     committed_at: datetime
+    scoring_summary: OverScoringSummary | None = None
 
 
 def ensure_demo_match_seeded(db: Session) -> tuple[Match, bool]:
@@ -152,6 +154,10 @@ def generate_next_delivery(
 
         ball = apply_delivery_to_match(match, chosen_outcome)
         db.add(ball)
+        db.flush()
+
+        scoring_summary = score_predictions_for_delivery(db, ball=ball, match=match)
+
         db.commit()
         committed_at = datetime.now(timezone.utc)
         _ = (ball.created_at, match.updated_at)
@@ -164,4 +170,5 @@ def generate_next_delivery(
         match=match,
         started_new_cycle=started_new_cycle,
         committed_at=committed_at,
+        scoring_summary=scoring_summary,
     )
