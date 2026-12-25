@@ -91,6 +91,12 @@ function BallFeed({ balls, match, loading }) {
                                         </div>
 
                                         <div className="feed-item-body">
+                                            {(ball.bowler || ball.batter) && (
+                                                <div className="feed-matchup">
+                                                    {ball.bowler || 'Bowler'} to {ball.batter || 'Batter'}
+                                                </div>
+                                            )}
+
                                             <p className="feed-description">
                                                 {formatBallDescription(ball)}
                                             </p>
@@ -100,10 +106,14 @@ function BallFeed({ balls, match, loading }) {
                                                     Score: <strong>{ball.score_runs}/{ball.score_wickets}</strong> ({ball.score_overs} ov)
                                                 </span>
 
-                                                {(ball.commentarySource === 'ai' || ball.commentary_source === 'ai') && (
+                                                {ball.commentarySource === 'ai' || ball.commentary_source === 'ai' ? (
                                                     <span className="feed-tag feed-tag--ai">
                                                         <Sparkles size={11} aria-hidden="true" />
                                                         <span>AI Commentary</span>
+                                                    </span>
+                                                ) : (
+                                                    <span className="feed-tag feed-tag--factual">
+                                                        Factual
                                                     </span>
                                                 )}
 

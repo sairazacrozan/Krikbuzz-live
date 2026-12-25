@@ -76,10 +76,13 @@ function AskTheMatch({
 
             <div className="summary-box">
                 <div className="summary-box-header">
-                    <span className="summary-badge">
-                        {summary?.source === 'ai' ? 'AI Match Recap' : 'Live Match Recap'}
-                        {summary ? ` · Cycle #${summary.match_cycle_id} Inn ${summary.innings}` : ''}
-                    </span>
+                    <div className="summary-heading-stack">
+                        <span className="summary-badge">
+                            {summary?.source === 'ai' ? 'AI Match Recap' : 'Live Match Recap'}
+                            {summary ? ` · Cycle #${summary.match_cycle_id} Inn ${summary.innings}` : ''}
+                        </span>
+                        <h3 className="summary-title">Editorial Match &amp; Innings Report</h3>
+                    </div>
                     <button
                         type="button"
                         className="secondary-button compact-btn"
@@ -91,6 +94,31 @@ function AskTheMatch({
                         <span>Summary</span>
                     </button>
                 </div>
+
+                {summary?.stats_snapshot && (
+                    <div className="summary-highlights-strip" aria-label="Grounded snapshot figures">
+                        {summary.stats_snapshot.score != null && (
+                            <span className="summary-stat-pill">
+                                Score: {summary.stats_snapshot.score}
+                            </span>
+                        )}
+                        {summary.stats_snapshot.overs != null && (
+                            <span className="summary-stat-pill">
+                                Overs: {summary.stats_snapshot.overs}
+                            </span>
+                        )}
+                        {summary.stats_snapshot.current_run_rate != null && (
+                            <span className="summary-stat-pill">
+                                CRR: {Number(summary.stats_snapshot.current_run_rate).toFixed(2)}
+                            </span>
+                        )}
+                        {summary.stats_snapshot.target_score != null && (
+                            <span className="summary-stat-pill">
+                                Target: {summary.stats_snapshot.target_score}
+                            </span>
+                        )}
+                    </div>
+                )}
 
                 {summaryLoading && !summary ? (
                     <div className="skeleton skeleton-bar-sm" />

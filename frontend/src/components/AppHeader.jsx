@@ -1,7 +1,8 @@
 import { memo, useEffect, useState } from 'react'
-import { LogOut, ShieldCheck, Trophy, User } from 'lucide-react'
+import { LogOut, ShieldCheck, User } from 'lucide-react'
 
 import ConnectionStatus from './ConnectionStatus'
+import CricketBrandMark from './CricketBrandMark'
 
 const NAV_SECTIONS = [
     { id: 'scoreboard-section', label: 'Match Centre' },
@@ -49,12 +50,10 @@ function AppHeader({
             <div className="app-header-inner">
                 <div className="header-top-row">
                     <div className="brand-lockup">
-                        <div className="brand-icon-box" aria-hidden="true">
-                            <Trophy size={20} />
-                        </div>
+                        <CricketBrandMark size={34} variant="ivory" />
                         <div>
                             <h1 className="brand-title">Krikbuzz Live</h1>
-                            <p className="brand-subtitle">Live Cricket Match Centre</p>
+                            <p className="brand-subtitle">Every ball. Every moment. The spirit of cricket.</p>
                         </div>
                     </div>
 

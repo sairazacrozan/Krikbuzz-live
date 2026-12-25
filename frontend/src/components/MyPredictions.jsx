@@ -160,43 +160,45 @@ function MyPredictions({
                     </p>
                 </div>
             ) : (
-                <ul className="prediction-history-list">
-                    {filteredPredictions.map(item => {
-                        const meta = getPredictionStatusMeta(item)
-                        return (
-                            <li key={item.id} className="prediction-history-row">
-                                <div className="prediction-history-main">
-                                    <div className="prediction-history-title">
-                                        <span>
-                                            Cycle #{item.match_cycle_id} · Inn {item.innings} · Over{' '}
-                                            {toDisplayOverNumber(item.over_number)}
-                                        </span>
-                                        <span className="bucket-chip">{item.bucket}</span>
+                <div className="prediction-history-table-wrap">
+                    <ul className="prediction-history-list">
+                        {filteredPredictions.map(item => {
+                            const meta = getPredictionStatusMeta(item)
+                            return (
+                                <li key={item.id} className="prediction-history-row">
+                                    <div className="prediction-history-main">
+                                        <div className="prediction-history-title">
+                                            <span>
+                                                Cycle #{item.match_cycle_id} · Inn {item.innings} · Over{' '}
+                                                {toDisplayOverNumber(item.over_number)}
+                                            </span>
+                                            <span className="bucket-chip">{item.bucket}</span>
+                                        </div>
+                                        <div className="prediction-history-meta">
+                                            <span>
+                                                Actual:{' '}
+                                                {item.actual_runs != null
+                                                    ? `${item.actual_runs} runs`
+                                                    : 'Awaiting over end'}
+                                            </span>
+                                        </div>
                                     </div>
-                                    <div className="prediction-history-meta">
-                                        <span>
-                                            Actual:{' '}
-                                            {item.actual_runs != null
-                                                ? `${item.actual_runs} runs`
-                                                : 'Awaiting over end'}
-                                        </span>
-                                    </div>
-                                </div>
 
-                                <div className="prediction-history-outcome">
-                                    <span className={`pred-status-badge pred-status--${meta.variant}`}>
-                                        {meta.label}
-                                    </span>
-                                    <span className="pred-points">
-                                        {item.points_awarded != null
-                                            ? `+${item.points_awarded} pts`
-                                            : '—'}
-                                    </span>
-                                </div>
-                            </li>
-                        )
-                    })}
-                </ul>
+                                    <div className="prediction-history-outcome">
+                                        <span className={`pred-status-badge pred-status--${meta.variant}`}>
+                                            {meta.label}
+                                        </span>
+                                        <span className="pred-points">
+                                            {item.points_awarded != null
+                                                ? `+${item.points_awarded} pts`
+                                                : '—'}
+                                        </span>
+                                    </div>
+                                </li>
+                            )
+                        })}
+                    </ul>
+                </div>
             )}
 
             <p className="void-explanation">

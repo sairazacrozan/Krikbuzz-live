@@ -97,6 +97,15 @@ function TeamScore({ match }) {
                 </div>
             </div>
 
+            {match.status === 'innings_break' && (
+                <div className="innings-break-banner" role="status">
+                    Innings Break
+                    {match.first_innings_total != null
+                        ? ` · Target set at ${match.first_innings_total + 1} runs`
+                        : ''}
+                </div>
+            )}
+
             {chase && (
                 <div className="chase-banner" role="status">
                     <div className="chase-banner-text">

@@ -65,13 +65,13 @@ function PersonalPredictionStats({
             ) : (
                 <>
                     <div className="stats-grid">
-                        <div className="stat-tile">
+                        <div className="stat-tile stat-tile--highlight">
                             <span className="stat-label">Total Points</span>
                             <strong className="stat-value stat-value--accent">
                                 {stats?.total_points ?? 0}
                             </strong>
                         </div>
-                        <div className="stat-tile">
+                        <div className="stat-tile stat-tile--highlight">
                             <span className="stat-label">Current Rank</span>
                             <strong className="stat-value">
                                 {hasRank ? `#${stats.rank}` : 'Unranked'}
@@ -82,6 +82,21 @@ function PersonalPredictionStats({
                             <strong className="stat-value">
                                 {Number(stats?.accuracy ?? 0).toFixed(1)}%
                             </strong>
+                            <div
+                                className="accuracy-progress-track"
+                                role="progressbar"
+                                aria-label="Prediction accuracy"
+                                aria-valuenow={Math.min(100, Math.max(0, Math.round(Number(stats?.accuracy ?? 0))))}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                            >
+                                <div
+                                    className="accuracy-progress-fill"
+                                    style={{
+                                        width: `${Math.min(100, Math.max(0, Number(stats?.accuracy ?? 0)))}%`,
+                                    }}
+                                />
+                            </div>
                         </div>
                         <div className="stat-tile">
                             <span className="stat-label">Correct</span>
