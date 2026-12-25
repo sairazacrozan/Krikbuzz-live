@@ -3,14 +3,17 @@ import test from 'node:test'
 
 import {
     advanceContiguousSeq,
+    applyBallStartToEligibility,
     buildMatchWebSocketUrl,
     calculateReconnectDelayMs,
     formatBallDescription,
     getChaseSummary,
     getDeliveryBadge,
+    getPredictionStatusMeta,
     isNewerMatchState,
     mergeDeliveries,
-    normalizeIncomingDeliveryEvent
+    normalizeIncomingDeliveryEvent,
+    toDisplayOverNumber
 } from './cricket.js'
 
 test('getDeliveryBadge maps all cricket outcomes accurately', () => {
@@ -199,4 +202,59 @@ test('getChaseSummary computes runs needed and legal balls remaining only during
         }),
         null
     )
+})
+
+test('prediction helpers map zero-based overs, status badges, and illegal-ball over start', () => {
+    assert.equal(toDisplayOverNumber(0), 1)
+    assert.equal(toDisplayOverNumber(19), 20)
+
+    assert.deepEqual(getPredictionStatusMeta({ status: 'pending', points_awarded: null }), {
+        key: 'pending',
+        label: 'Pending',
+        variant: 'pending'
+    })
+    assert.deepEqual(getPredictionStatusMeta({ status: 'scored', points_awarded: 10 }), {
+        key: 'correct',
+        label: 'Correct',
+        variant: 'correct'
+    })
+    assert.deepEqual(getPredictionStatusMeta({ status: 'scored', points_awarded: 3 }), {
+        key: 'adjacent',
+        label: 'Adjacent',
+        variant: 'adjacent'
+    })
+    assert.deepEqual(getPredictionStatusMeta({ status: 'scored', points_awarded: 0 }), {
+        key: 'incorrect',
+        label: 'Incorrect',
+        variant: 'incorrect'
+    })
+    assert.deepEqual(getPredictionStatusMeta({ status: 'void', points_awarded: 0 }), {
+        key: 'void',
+        label: 'Void',
+        variant: 'void'
+    })
+
+    const updated = applyBallStartToEligibility(
+        {
+            match_status: 'live',
+            match_cycle_id: 1,
+            current_innings: 1,
+            started_overs: [0],
+            available_overs: [1, 2],
+            next_available_over: 1,
+            can_predict: true,
+            reason: null
+        },
+        {
+            match_cycle_id: 1,
+            innings: 1,
+            over_number: 1,
+            extra_type: 'no_ball',
+            is_legal_delivery: false
+        }
+    )
+    assert.deepEqual(updated.started_overs, [0, 1])
+    assert.deepEqual(updated.available_overs, [2])
+    assert.equal(updated.next_available_over, 2)
+    assert.equal(updated.can_predict, true)
 })

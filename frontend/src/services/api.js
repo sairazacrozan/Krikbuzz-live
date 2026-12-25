@@ -166,3 +166,72 @@ export function simulateDelivery(matchId, token) {
         token
     })
 }
+
+export function submitPrediction(matchId, payload, token, options = {}) {
+    const safeMatchId = encodeURIComponent(matchId)
+    return apiRequest(`/api/matches/${safeMatchId}/predictions`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+            innings: payload.innings,
+            over: payload.over,
+            bucket: payload.bucket
+        }),
+        ...options
+    })
+}
+
+export function getMyPredictions(matchId, token, { matchCycleId, ...options } = {}) {
+    const safeMatchId = encodeURIComponent(matchId)
+    const params = new URLSearchParams()
+    if (matchCycleId != null) {
+        params.set('match_cycle_id', String(matchCycleId))
+    }
+    const query = params.toString()
+    return apiRequest(
+        `/api/matches/${safeMatchId}/predictions${query ? `?${query}` : ''}`,
+        {
+            token,
+            ...options
+        }
+    )
+}
+
+export function getPredictionEligibility(matchId, token, options = {}) {
+    const safeMatchId = encodeURIComponent(matchId)
+    return apiRequest(`/api/matches/${safeMatchId}/predictions/eligibility`, {
+        token,
+        ...options
+    })
+}
+
+export function getMatchLeaderboard(
+    matchId,
+    { matchCycleId, page = 1, pageSize = 20, ...options } = {}
+) {
+    const safeMatchId = encodeURIComponent(matchId)
+    const params = new URLSearchParams({
+        page: String(Math.max(1, Number(page) || 1)),
+        page_size: String(Math.min(100, Math.max(1, Number(pageSize) || 20)))
+    })
+    if (matchCycleId != null) {
+        params.set('match_cycle_id', String(matchCycleId))
+    }
+    return apiRequest(`/api/matches/${safeMatchId}/leaderboard?${params.toString()}`, options)
+}
+
+export function getPersonalLeaderboardStats(matchId, token, { matchCycleId, ...options } = {}) {
+    const safeMatchId = encodeURIComponent(matchId)
+    const params = new URLSearchParams()
+    if (matchCycleId != null) {
+        params.set('match_cycle_id', String(matchCycleId))
+    }
+    const query = params.toString()
+    return apiRequest(
+        `/api/matches/${safeMatchId}/leaderboard/me${query ? `?${query}` : ''}`,
+        {
+            token,
+            ...options
+        }
+    )
+}

@@ -35,6 +35,9 @@ export function createLiveMatchController({
     const state = {
         match: null,
         balls: [],
+        latestBall: null,
+        leaderboardInvalidation: null,
+        replaySyncCount: 0,
         loading: true,
         initialError: '',
         syncError: '',
@@ -50,6 +53,8 @@ export function createLiveMatchController({
     let contiguousSeq = 0
     let reconnectAttempt = 0
     let lastMatchProgressAt = null
+    let leaderboardNonce = 0
+    let hasOpenedSocketOnce = false
     let isBrowserOffline = Boolean(windowTarget?.navigator && windowTarget.navigator.onLine === false)
 
     let currentWs = null
@@ -156,9 +161,11 @@ export function createLiveMatchController({
             const recoveredBalls = Array.isArray(replay?.balls) ? replay.balls : []
             if (recoveredBalls.length > 0) {
                 state.balls = mergeDeliveries(state.balls, recoveredBalls)
+                state.latestBall = recoveredBalls[recoveredBalls.length - 1]
                 contiguousSeq = advanceContiguousSeq(contiguousSeq, state.balls)
                 lastMatchProgressAt = nowFn()
                 state.isStale = false
+                state.replaySyncCount += 1
                 emit()
                 await refreshMatchSnapshot()
             }
@@ -175,7 +182,18 @@ export function createLiveMatchController({
             return
         }
 
-        if (normalized.kind === 'heartbeat' || normalized.kind === 'leaderboard_update') {
+        if (normalized.kind === 'heartbeat') {
+            state.lastSyncedAt = nowFn()
+            emit()
+            return
+        }
+
+        if (normalized.kind === 'leaderboard_update') {
+            leaderboardNonce += 1
+            state.leaderboardInvalidation = {
+                nonce: leaderboardNonce,
+                event: normalized.event
+            }
             state.lastSyncedAt = nowFn()
             emit()
             return
@@ -199,6 +217,7 @@ export function createLiveMatchController({
         const { seq, ball, match: incomingMatch } = normalized
 
         state.balls = mergeDeliveries(state.balls, [ball])
+        state.latestBall = ball
         state.lastSyncedAt = nowFn()
         lastMatchProgressAt = state.lastSyncedAt
         state.isStale = false
@@ -282,11 +301,16 @@ export function createLiveMatchController({
             if (disposed || ws !== currentWs) {
                 return
             }
+            const isReconnect = hasOpenedSocketOnce
+            hasOpenedSocketOnce = true
             reconnectAttempt = 0
             state.connectionState = 'live'
             state.initialError = ''
             state.syncError = ''
             state.lastSyncedAt = nowFn()
+            if (isReconnect) {
+                state.replaySyncCount += 1
+            }
             resetHeartbeatWatchdog()
             emit()
         }

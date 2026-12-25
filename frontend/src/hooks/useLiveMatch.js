@@ -5,6 +5,9 @@ import { createLiveMatchController } from './liveMatchController'
 const INITIAL_STATE = {
     match: null,
     balls: [],
+    latestBall: null,
+    leaderboardInvalidation: null,
+    replaySyncCount: 0,
     loading: true,
     initialError: '',
     syncError: '',

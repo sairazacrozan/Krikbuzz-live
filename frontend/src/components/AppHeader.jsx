@@ -3,8 +3,6 @@ import { LogOut, ShieldCheck, Trophy, User } from 'lucide-react'
 import ConnectionStatus from './ConnectionStatus'
 
 const UPCOMING_MODULES = [
-    'Predictions',
-    'Leaderboard',
     'Fan Chat',
     'Ask the Match'
 ]
@@ -63,9 +61,17 @@ export default function AppHeader({
                 </div>
 
                 <nav className="module-nav" aria-label="Match Centre sections">
-                    <span className="nav-item nav-item--active" aria-current="page">
+                    <a href="#scoreboard-section" className="nav-item nav-item--active" aria-current="page">
                         Live Match Centre
-                    </span>
+                    </a>
+
+                    <a href="#predictions-section" className="nav-item nav-item--link">
+                        Predictions
+                    </a>
+
+                    <a href="#leaderboard-section" className="nav-item nav-item--link">
+                        Leaderboard
+                    </a>
 
                     {UPCOMING_MODULES.map(moduleName => (
                         <span

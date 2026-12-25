@@ -379,3 +379,65 @@ export function calculateReconnectDelayMs(attempt, randomFn = Math.random) {
     const jitterMultiplier = 0.8 + randomFn() * 0.4
     return Math.min(15000, Math.max(500, Math.round(baseDelay * jitterMultiplier)))
 }
+
+export function toDisplayOverNumber(zeroBasedOver) {
+    if (!Number.isInteger(zeroBasedOver) || zeroBasedOver < 0) {
+        return 1
+    }
+    return zeroBasedOver + 1
+}
+
+export function getPredictionStatusMeta(prediction) {
+    if (!prediction || typeof prediction !== 'object') {
+        return { key: 'pending', label: 'Pending', variant: 'pending' }
+    }
+
+    if (prediction.status === 'void') {
+        return { key: 'void', label: 'Void', variant: 'void' }
+    }
+
+    if (prediction.status === 'scored') {
+        if (prediction.points_awarded === 10) {
+            return { key: 'correct', label: 'Correct', variant: 'correct' }
+        }
+        if (prediction.points_awarded === 3) {
+            return { key: 'adjacent', label: 'Adjacent', variant: 'adjacent' }
+        }
+        return { key: 'incorrect', label: 'Incorrect', variant: 'incorrect' }
+    }
+
+    return { key: 'pending', label: 'Pending', variant: 'pending' }
+}
+
+export function applyBallStartToEligibility(eligibility, ball) {
+    if (!eligibility || !ball || typeof ball.over_number !== 'number') {
+        return eligibility
+    }
+
+    if (
+        ball.match_cycle_id !== eligibility.match_cycle_id ||
+        ball.innings !== eligibility.current_innings
+    ) {
+        return eligibility
+    }
+
+    const startedSet = new Set(Array.isArray(eligibility.started_overs) ? eligibility.started_overs : [])
+    startedSet.add(ball.over_number)
+
+    const nextStarted = Array.from(startedSet).sort((a, b) => a - b)
+    const nextAvailable = (Array.isArray(eligibility.available_overs) ? eligibility.available_overs : [])
+        .filter(over => !startedSet.has(over))
+    const nextOver = nextAvailable.length > 0 ? nextAvailable[0] : null
+    const canPredict = eligibility.match_status !== 'completed' && nextOver !== null
+
+    return {
+        ...eligibility,
+        started_overs: nextStarted,
+        available_overs: nextAvailable,
+        next_available_over: nextOver,
+        can_predict: canPredict,
+        reason: canPredict
+            ? null
+            : eligibility.reason || 'No open overs remaining in the current innings.'
+    }
+}
