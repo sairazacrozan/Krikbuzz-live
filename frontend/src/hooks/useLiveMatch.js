@@ -7,6 +7,7 @@ const INITIAL_STATE = {
     balls: [],
     latestBall: null,
     leaderboardInvalidation: null,
+    latestSummary: null,
     replaySyncCount: 0,
     loading: true,
     initialError: '',

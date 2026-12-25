@@ -117,4 +117,10 @@ def simulate_delivery(
                     publish_delivery_result(publisher, result),
                 )
 
+    coordinator = getattr(request.app.state, "commentary_coordinator", None)
+    if coordinator is not None and result is not None:
+        loop = getattr(request.app.state, "event_loop", None)
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(coordinator.enqueue_delivery, result)
+
     return serialize_delivery_event(result)

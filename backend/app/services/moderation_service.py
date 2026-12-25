@@ -8,18 +8,22 @@ import urllib.request
 import uuid
 
 from app.config import Settings, settings as default_settings
+from app.services.gemini_client import (
+    DEFAULT_GEMINI_MODEL,
+    GeminiClient,
+    GeminiSafetyBlockedError,
+    GeminiUnavailableError,
+    SharedGeminiQuotaCoordinator,
+    extract_json_object,
+    get_shared_quota_coordinator,
+    parse_gemini_http_error,
+    resolve_gemini_model,
+)
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
-_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
-_GEMINI_SAFETY_BLOCK_REASONS = {
-    "SAFETY",
-    "PROHIBITED_CONTENT",
-    "BLOCKLIST",
-    "SPII",
-    "RECITATION",
-}
+_DEFAULT_GEMINI_MODEL = DEFAULT_GEMINI_MODEL
 
 _SYSTEM_MODERATION_PROMPT = """You are a strict AI content moderator for a live cricket fan chat room.
 
@@ -64,35 +68,12 @@ def _sanitize_reason(raw_reason: str, allowed: bool) -> str:
 
 
 def _extract_json_object(raw_text: str) -> dict:
-    text = raw_text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"\s*```$", "", text)
-    parsed = json.loads(text)
-    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
-        parsed = parsed[0]
-    if not isinstance(parsed, dict):
-        raise ValueError("Moderation JSON payload must be an object")
+    parsed = extract_json_object(raw_text)
     allowed = parsed.get("allowed")
     reason = parsed.get("reason")
     if not isinstance(allowed, bool) or not isinstance(reason, str):
         raise ValueError("Moderation JSON must include boolean 'allowed' and string 'reason'")
     return parsed
-
-
-def _parse_provider_error_details(exc: urllib.error.HTTPError) -> tuple[str, str]:
-    """Read and sanitize provider error status/summary without leaking credentials."""
-    try:
-        raw_body = exc.read().decode("utf-8", errors="replace")
-        data = json.loads(raw_body)
-        err = data.get("error", {}) if isinstance(data, dict) else {}
-        api_status = str(err.get("status") or exc.reason or "HTTP_ERROR")
-        message = str(err.get("message") or raw_body)
-    except Exception:
-        api_status = str(exc.reason or "HTTP_ERROR")
-        message = ""
-    safe_message = re.sub(r"\s+", " ", message).strip()[:200]
-    return api_status, safe_message
 
 
 def _build_untrusted_user_payload(text: str) -> str:
@@ -173,7 +154,7 @@ class GroqModerationProvider(ModerationProvider):
             with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
                 raw = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            api_status, safe_msg = _parse_provider_error_details(exc)
+            api_status, safe_msg = parse_gemini_http_error(exc)
             logger.warning(
                 "Groq moderation HTTP error code=%s status=%s model=%s detail=%s",
                 exc.code,
@@ -208,7 +189,7 @@ class GroqModerationProvider(ModerationProvider):
 
 
 class GeminiModerationProvider(ModerationProvider):
-    """Google Gemini generateContent moderation adapter."""
+    """Google Gemini moderation adapter reusing shared client and high-priority quota."""
 
     provider_name = "gemini"
 
@@ -217,149 +198,52 @@ class GeminiModerationProvider(ModerationProvider):
         api_key: str,
         model: str = _DEFAULT_GEMINI_MODEL,
         timeout_seconds: float = 6.0,
+        quota_coordinator: SharedGeminiQuotaCoordinator | None = None,
     ) -> None:
         self.api_key = api_key
-        self.model = model.strip() or _DEFAULT_GEMINI_MODEL
+        self.model = resolve_gemini_model(model)
         self.timeout_seconds = max(1.0, float(timeout_seconds))
-        self.endpoint = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        self.client = GeminiClient(
+            api_key=api_key,
+            model=self.model,
+            timeout_seconds=self.timeout_seconds,
+            quota_coordinator=quota_coordinator or get_shared_quota_coordinator(),
         )
+        self.endpoint = self.client.endpoint
 
     def evaluate(self, text: str) -> ModerationDecision:
-        payload = json.dumps(
-            {
-                "systemInstruction": {
-                    "parts": [{"text": _SYSTEM_MODERATION_PROMPT}],
-                },
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [{"text": _build_untrusted_user_payload(text)}],
-                    }
-                ],
-                "generationConfig": {
-                    "temperature": 0,
-                    "maxOutputTokens": 512,
-                    "responseMimeType": "application/json",
-                },
-            }
-        ).encode("utf-8")
-
-        req = urllib.request.Request(
-            self.endpoint,
-            data=payload,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": self.api_key,
-            },
-        )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            api_status, safe_msg = _parse_provider_error_details(exc)
-            if exc.code in (401, 403):
-                logger.error(
-                    "Gemini authentication failed code=%s status=%s model=%s",
-                    exc.code,
-                    api_status,
-                    self.model,
-                )
-            elif exc.code == 404:
-                logger.error(
-                    "Gemini model unavailable code=404 status=%s model=%s detail=%s",
-                    api_status,
-                    self.model,
-                    safe_msg,
-                )
-            elif exc.code == 429:
-                logger.warning(
-                    "Gemini quota/rate-limit hit code=429 status=%s model=%s",
-                    api_status,
-                    self.model,
-                )
-            else:
-                logger.warning(
-                    "Gemini HTTP error code=%s status=%s model=%s detail=%s",
-                    exc.code,
-                    api_status,
-                    self.model,
-                    safe_msg,
-                )
-            raise ModerationUnavailableError(
-                "AI moderation service is temporarily unavailable. Please try again."
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            logger.warning(
-                "Gemini moderation request failed (%s) model=%s",
-                type(exc).__name__,
-                self.model,
+            result = self.client.generate_json(
+                system_prompt=_SYSTEM_MODERATION_PROMPT,
+                user_prompt=_build_untrusted_user_payload(text),
+                high_priority=True,
+                max_output_tokens=512,
+                temperature=0.0,
             )
-            raise ModerationUnavailableError(
-                "AI moderation service is temporarily unavailable. Please try again."
-            ) from exc
-
-        # If Gemini's native safety filter blocked the prompt or candidate output, reject cleanly.
-        prompt_feedback = raw.get("promptFeedback") if isinstance(raw, dict) else None
-        if isinstance(prompt_feedback, dict) and prompt_feedback.get("blockReason"):
-            logger.info(
-                "Gemini promptFeedback blocked message blockReason=%s",
-                prompt_feedback.get("blockReason"),
-            )
+        except GeminiSafetyBlockedError as exc:
             return ModerationDecision(
                 allowed=False,
-                reason="Message violates community safety guidelines.",
+                reason=exc.reason,
                 provider=self.provider_name,
             )
+        except GeminiUnavailableError as exc:
+            raise ModerationUnavailableError(
+                "AI moderation service is temporarily unavailable. Please try again."
+            ) from exc
 
-        candidates = raw.get("candidates") if isinstance(raw, dict) else None
-        if isinstance(candidates, list) and candidates:
-            first_candidate = candidates[0] if isinstance(candidates[0], dict) else {}
-            finish_reason = str(first_candidate.get("finishReason") or "")
-            if finish_reason in _GEMINI_SAFETY_BLOCK_REASONS:
-                logger.info(
-                    "Gemini candidate blocked by safety finishReason=%s",
-                    finish_reason,
-                )
-                return ModerationDecision(
-                    allowed=False,
-                    reason="Message violates community safety guidelines.",
-                    provider=self.provider_name,
-                )
+        parsed = result.data
+        allowed = parsed.get("allowed")
+        reason = parsed.get("reason")
+        if not isinstance(allowed, bool) or not isinstance(reason, str):
+            logger.warning("Gemini moderation returned invalid schema model=%s", self.model)
+            raise ModerationUnavailableError(
+                "AI moderation service returned an invalid response. Please try again."
+            )
 
-            parts = first_candidate.get("content", {}).get("parts", [])
-            if isinstance(parts, list):
-                text_parts = [
-                    p.get("text", "")
-                    for p in parts
-                    if isinstance(p, dict) and not p.get("thought") and isinstance(p.get("text"), str)
-                ]
-                content = "".join(text_parts).strip()
-                if content:
-                    try:
-                        parsed = _extract_json_object(content)
-                    except (ValueError, json.JSONDecodeError) as exc:
-                        logger.warning(
-                            "Gemini moderation returned malformed JSON (%s) model=%s finishReason=%s",
-                            type(exc).__name__,
-                            self.model,
-                            finish_reason,
-                        )
-                        raise ModerationUnavailableError(
-                            "AI moderation service returned an invalid response. Please try again."
-                        ) from exc
-
-                    allowed = bool(parsed["allowed"])
-                    return ModerationDecision(
-                        allowed=allowed,
-                        reason=_sanitize_reason(parsed["reason"], allowed),
-                        provider=self.provider_name,
-                    )
-
-        logger.warning("Gemini moderation returned empty or invalid candidates model=%s", self.model)
-        raise ModerationUnavailableError(
-            "AI moderation service returned an invalid response. Please try again."
+        return ModerationDecision(
+            allowed=allowed,
+            reason=_sanitize_reason(reason, allowed),
+            provider=self.provider_name,
         )
 
 

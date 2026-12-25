@@ -39,7 +39,22 @@ _CHAT_EXPORTS = {
     "list_chat_messages",
 }
 
-__all__ = sorted(_PREDICTION_EXPORTS | _SCORING_EXPORTS | _LEADERBOARD_EXPORTS | _CHAT_EXPORTS)
+_AI_EXPORTS = {
+    "AICommentaryCoordinator",
+    "GeminiClient",
+    "GeminiSafetyBlockedError",
+    "GeminiUnavailableError",
+    "SharedGeminiQuotaCoordinator",
+    "answer_match_question",
+    "build_gemini_client",
+    "build_grounded_match_context",
+    "generate_ball_commentary",
+    "generate_innings_summary_text",
+}
+
+__all__ = sorted(
+    _PREDICTION_EXPORTS | _SCORING_EXPORTS | _LEADERBOARD_EXPORTS | _CHAT_EXPORTS | _AI_EXPORTS
+)
 
 
 def __getattr__(name: str) -> Any:
@@ -59,6 +74,11 @@ def __getattr__(name: str) -> Any:
         return getattr(leaderboard_service, name)
     if name in _CHAT_EXPORTS:
         for mod_name in ("chat_service", "moderation_service", "rate_limiter"):
+            mod = __import__(f"app.services.{mod_name}", fromlist=[name])
+            if hasattr(mod, name):
+                return getattr(mod, name)
+    if name in _AI_EXPORTS:
+        for mod_name in ("ai_cricket_service", "commentary_worker", "gemini_client"):
             mod = __import__(f"app.services.{mod_name}", fromlist=[name])
             if hasattr(mod, name):
                 return getattr(mod, name)

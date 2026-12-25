@@ -2,9 +2,7 @@ import { LogOut, ShieldCheck, Trophy, User } from 'lucide-react'
 
 import ConnectionStatus from './ConnectionStatus'
 
-const UPCOMING_MODULES = [
-    'Ask the Match'
-]
+const UPCOMING_MODULES = []
 
 export default function AppHeader({
     user,
@@ -74,6 +72,10 @@ export default function AppHeader({
 
                     <a href="#fanchat-section" className="nav-item nav-item--link">
                         Fan Chat
+                    </a>
+
+                    <a href="#ask-match-section" className="nav-item nav-item--link">
+                        Ask the Match
                     </a>
 
                     {UPCOMING_MODULES.map(moduleName => (

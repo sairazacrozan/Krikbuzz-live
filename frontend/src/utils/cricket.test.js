@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
     advanceContiguousSeq,
     applyBallStartToEligibility,
+    applyCommentaryUpdateToBalls,
     buildMatchWebSocketUrl,
     calculateReconnectDelayMs,
     formatBallDescription,
@@ -277,4 +278,29 @@ test('chat helpers handle chat_message normalization, ID deduplication, and init
     assert.deepEqual(merged.map(m => m.id), [1, 2, 3])
     assert.equal(getInitials('Alice Fan'), 'AF')
     assert.equal(getInitials('CricketKing'), 'CR')
+
+    const commEvt = normalizeIncomingDeliveryEvent({
+        type: 'commentary_update',
+        match_id: 'demo',
+        seq: 5,
+        commentary: 'Lofted high over extra cover for six!',
+        source: 'ai'
+    })
+    assert.equal(commEvt.kind, 'commentary_update')
+    const updatedBalls = applyCommentaryUpdateToBalls(
+        [{ match_id: 'demo', seq: 5, commentary: null }],
+        commEvt.event
+    )
+    assert.equal(updatedBalls[0].commentary, 'Lofted high over extra cover for six!')
+    assert.equal(updatedBalls[0].commentarySource, 'ai')
+
+    const sumEvt = normalizeIncomingDeliveryEvent({
+        type: 'innings_summary',
+        match_id: 'demo',
+        match_cycle_id: 1,
+        innings: 1,
+        summary: 'Strong first innings 168/5.',
+        source: 'ai'
+    })
+    assert.equal(sumEvt.kind, 'innings_summary')
 })

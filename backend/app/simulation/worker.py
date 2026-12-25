@@ -32,6 +32,7 @@ class DemoMatchSimulator:
         statement_timeout_ms: int = 5000,
         lease_seconds: float = 10.0,
         publisher: EventPublisher | None = None,
+        commentary_coordinator=None,
     ) -> None:
         self.session_factory = session_factory
         self.engine = engine
@@ -41,6 +42,7 @@ class DemoMatchSimulator:
         self.statement_timeout_ms = statement_timeout_ms
         self.lease_seconds = max(5.0, float(lease_seconds))
         self.publisher = publisher
+        self.commentary_coordinator = commentary_coordinator
 
         self.owner_id = uuid.uuid4().hex
         self._seeded = False
@@ -112,6 +114,8 @@ class DemoMatchSimulator:
                         self.ticks_completed += 1
                         if self.publisher is not None:
                             await publish_delivery_result(self.publisher, result)
+                        if self.commentary_coordinator is not None:
+                            self.commentary_coordinator.enqueue_delivery(result)
                         sleep_for = max(
                             0.05,
                             self.interval_seconds - (time.monotonic() - tick_start),

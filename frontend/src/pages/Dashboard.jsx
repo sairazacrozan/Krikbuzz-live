@@ -1,5 +1,6 @@
 import AdminControls from '../components/AdminControls'
 import AppHeader from '../components/AppHeader'
+import AskTheMatch from '../components/AskTheMatch'
 import BallFeed from '../components/BallFeed'
 import FanChat from '../components/FanChat'
 import LiveLeaderboard from '../components/LiveLeaderboard'
@@ -9,6 +10,7 @@ import PersonalPredictionStats from '../components/PersonalPredictionStats'
 import PredictionPanel from '../components/PredictionPanel'
 import RecentDeliveries from '../components/RecentDeliveries'
 import { useAuth } from '../context/useAuth'
+import { useAskMatch } from '../hooks/useAskMatch'
 import { useFanChat } from '../hooks/useFanChat'
 import { useLiveMatch } from '../hooks/useLiveMatch'
 import { usePredictionLeaderboard } from '../hooks/usePredictionLeaderboard'
@@ -20,6 +22,7 @@ export default function Dashboard() {
         balls,
         latestBall,
         leaderboardInvalidation,
+        latestSummary,
         replaySyncCount,
         loading,
         initialError,
@@ -33,6 +36,23 @@ export default function Dashboard() {
         triggerSimulate,
         subscribeChatMessages
     } = useLiveMatch('demo')
+
+    const {
+        qaHistory,
+        asking,
+        askError,
+        authExpired: askAuthExpired,
+        summary,
+        summaryLoading,
+        summaryError,
+        submitQuestion,
+        refreshSummary,
+        clearAskError
+    } = useAskMatch({
+        matchId: 'demo',
+        token,
+        latestSummary
+    })
 
     const {
         messages,
@@ -221,6 +241,20 @@ export default function Dashboard() {
                             onLoadOlder={loadOlderMessages}
                             onRetryHistory={retryHistory}
                             onClearError={clearSendError}
+                            onSignOut={logout}
+                        />
+
+                        <AskTheMatch
+                            qaHistory={qaHistory}
+                            asking={asking}
+                            askError={askError}
+                            authExpired={askAuthExpired}
+                            summary={summary}
+                            summaryLoading={summaryLoading}
+                            summaryError={summaryError}
+                            onAskQuestion={submitQuestion}
+                            onRefreshSummary={refreshSummary}
+                            onClearError={clearAskError}
                             onSignOut={logout}
                         />
                     </div>

@@ -5,6 +5,7 @@ import {
 } from '../services/api.js'
 import {
     advanceContiguousSeq,
+    applyCommentaryUpdateToBalls,
     buildMatchWebSocketUrl,
     calculateReconnectDelayMs,
     isNewerMatchState,
@@ -37,6 +38,7 @@ export function createLiveMatchController({
         balls: [],
         latestBall: null,
         leaderboardInvalidation: null,
+        latestSummary: null,
         replaySyncCount: 0,
         loading: true,
         initialError: '',
@@ -213,6 +215,28 @@ export function createLiveMatchController({
                     // Isolate subscriber errors from WebSocket receive loop
                 }
             }
+            return
+        }
+
+        if (normalized.kind === 'commentary_update') {
+            const expectedMatchId = state.match?.id || matchId
+            if (normalized.event.match_id !== expectedMatchId) {
+                return
+            }
+            state.balls = applyCommentaryUpdateToBalls(state.balls, normalized.event)
+            state.lastSyncedAt = nowFn()
+            emit()
+            return
+        }
+
+        if (normalized.kind === 'innings_summary') {
+            const expectedMatchId = state.match?.id || matchId
+            if (normalized.event.match_id !== expectedMatchId) {
+                return
+            }
+            state.latestSummary = normalized.event
+            state.lastSyncedAt = nowFn()
+            emit()
             return
         }
 

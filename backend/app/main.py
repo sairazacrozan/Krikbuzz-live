@@ -11,6 +11,7 @@ from app.database import SessionLocal, engine
 from app.models.ball import Ball
 from app.models.match import Match
 from app.realtime import ConnectionManager, InMemoryEventPublisher
+from app.routers.ai import router as ai_router
 from app.routers.auth import router as auth_router
 from app.routers.chat import router as chat_router
 from app.routers.leaderboard import router as leaderboard_router
@@ -19,6 +20,7 @@ from app.routers.predictions import router as predictions_router
 from app.routers.ws import _open_db_session, router as ws_router
 from app.schemas.match import serialize_ws_ball_event
 from app.seed import seed_demo_match
+from app.services.commentary_worker import AICommentaryCoordinator
 from app.simulation.worker import DemoMatchSimulator
 
 
@@ -58,13 +60,18 @@ event_publisher = InMemoryEventPublisher(
     connection_manager,
     replay_fetcher=_fetch_committed_gap_events_sync,
 )
+commentary_coordinator = AICommentaryCoordinator(
+    publisher=event_publisher,
+    session_factory=SessionLocal,
+)
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Manage background demo match seeding, simulator, and WebSocket hub."""
+    """Manage background demo match seeding, simulator, AI commentary, and WebSocket hub."""
     application.state.connection_manager = connection_manager
     application.state.publisher = event_publisher
+    application.state.commentary_coordinator = commentary_coordinator
     application.state.event_loop = asyncio.get_running_loop()
 
     simulator = DemoMatchSimulator(
@@ -75,8 +82,11 @@ async def lifespan(application: FastAPI):
         lock_timeout_ms=settings.SIMULATOR_LOCK_TIMEOUT_MS,
         statement_timeout_ms=settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
         publisher=event_publisher,
+        commentary_coordinator=commentary_coordinator,
     )
     application.state.simulator = simulator
+
+    await commentary_coordinator.start()
 
     if settings.SIMULATOR_ENABLED:
         if settings.SIMULATOR_MATCH_ID == "demo":
@@ -87,6 +97,7 @@ async def lifespan(application: FastAPI):
         yield
     finally:
         await simulator.stop()
+        await commentary_coordinator.stop()
         await event_publisher.close()
         await connection_manager.shutdown()
 
@@ -101,6 +112,7 @@ app = FastAPI(
 
 app.state.connection_manager = connection_manager
 app.state.publisher = event_publisher
+app.state.commentary_coordinator = commentary_coordinator
 
 
 app.add_middleware(
@@ -117,6 +129,7 @@ app.include_router(matches_router)
 app.include_router(predictions_router)
 app.include_router(leaderboard_router)
 app.include_router(chat_router)
+app.include_router(ai_router)
 app.include_router(ws_router)
 
 

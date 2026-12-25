@@ -258,6 +258,29 @@ export function normalizeIncomingDeliveryEvent(payload) {
         }
     }
 
+    if (
+        payload.type === 'commentary_update' &&
+        typeof payload.match_id === 'string' &&
+        Number.isInteger(payload.seq) &&
+        typeof payload.commentary === 'string'
+    ) {
+        return {
+            kind: 'commentary_update',
+            event: payload
+        }
+    }
+
+    if (
+        payload.type === 'innings_summary' &&
+        typeof payload.match_id === 'string' &&
+        typeof payload.summary === 'string'
+    ) {
+        return {
+            kind: 'innings_summary',
+            event: payload
+        }
+    }
+
     if (payload.type === 'error') {
         return {
             kind: 'error',
@@ -490,4 +513,30 @@ export function getInitials(displayName) {
         return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
     }
     return cleaned.slice(0, 2).toUpperCase()
+}
+
+export function applyCommentaryUpdateToBalls(existingBalls, updateEvent) {
+    if (
+        !Array.isArray(existingBalls) ||
+        !updateEvent ||
+        !Number.isInteger(updateEvent.seq) ||
+        typeof updateEvent.commentary !== 'string'
+    ) {
+        return existingBalls
+    }
+
+    let changed = false
+    const nextBalls = existingBalls.map(ball => {
+        if (ball.match_id === updateEvent.match_id && ball.seq === updateEvent.seq) {
+            changed = true
+            return {
+                ...ball,
+                commentary: updateEvent.commentary,
+                commentarySource: updateEvent.source === 'ai' ? 'ai' : 'fallback'
+            }
+        }
+        return ball
+    })
+
+    return changed ? nextBalls : existingBalls
 }

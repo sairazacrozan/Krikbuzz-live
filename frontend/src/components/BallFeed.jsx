@@ -99,6 +99,10 @@ export default function BallFeed({ balls, match, loading }) {
                                                     Score: <strong>{ball.score_runs}/{ball.score_wickets}</strong> ({ball.score_overs} ov)
                                                 </span>
 
+                                                {ball.commentarySource === 'ai' && (
+                                                    <span className="feed-tag feed-tag--ai">AI Commentary</span>
+                                                )}
+
                                                 {ball.extra_type && (
                                                     <span className="feed-tag feed-tag--extra">
                                                         {ball.extra_type.replace('_', ' ')} +{ball.extra_runs}

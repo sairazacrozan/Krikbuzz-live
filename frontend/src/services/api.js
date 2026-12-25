@@ -266,3 +266,32 @@ export function sendChatMessage(matchId, text, token, options = {}) {
         ...options
     })
 }
+
+export function askMatchQuestion(matchId, question, token, options = {}) {
+    const safeMatchId = encodeURIComponent(matchId)
+    return apiRequest(`/api/matches/${safeMatchId}/ask`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ question }),
+        ...options
+    })
+}
+
+export function getMatchSummary(
+    matchId,
+    { matchCycleId, innings, ...options } = {}
+) {
+    const safeMatchId = encodeURIComponent(matchId)
+    const params = new URLSearchParams()
+    if (matchCycleId != null) {
+        params.set('match_cycle_id', String(matchCycleId))
+    }
+    if (innings != null) {
+        params.set('innings', String(innings))
+    }
+    const query = params.toString()
+    return apiRequest(
+        `/api/matches/${safeMatchId}/summary${query ? `?${query}` : ''}`,
+        options
+    )
+}
