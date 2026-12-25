@@ -22,6 +22,7 @@ const INITIAL_STATE = {
 export function useLiveMatch(matchId = 'demo') {
     const [state, setState] = useState(INITIAL_STATE)
     const controllerRef = useRef(null)
+    const pendingChatListenersRef = useRef(new Set())
 
     useEffect(() => {
         const controller = createLiveMatchController({
@@ -29,9 +30,15 @@ export function useLiveMatch(matchId = 'demo') {
             onStateChange: setState
         })
         controllerRef.current = controller
+        const unsubscribers = Array.from(pendingChatListenersRef.current).map(listener =>
+            controller.subscribeChatMessages(listener)
+        )
         controller.start()
 
         return () => {
+            for (const unsub of unsubscribers) {
+                unsub()
+            }
             controller.dispose()
             if (controllerRef.current === controller) {
                 controllerRef.current = null
@@ -51,10 +58,20 @@ export function useLiveMatch(matchId = 'demo') {
         return controllerRef.current?.handleIncomingEvent(payload)
     }, [])
 
+    const subscribeChatMessages = useCallback(listener => {
+        pendingChatListenersRef.current.add(listener)
+        const controllerUnsub = controllerRef.current?.subscribeChatMessages(listener)
+        return () => {
+            pendingChatListenersRef.current.delete(listener)
+            controllerUnsub?.()
+        }
+    }, [])
+
     return {
         ...state,
         retry,
         triggerSimulate,
-        applyIncomingEvent
+        applyIncomingEvent,
+        subscribeChatMessages
     }
 }

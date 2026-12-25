@@ -19,6 +19,15 @@ class Settings(BaseSettings):
     SIMULATOR_LOCK_TIMEOUT_MS: int = 3000
     SIMULATOR_STATEMENT_TIMEOUT_MS: int = 5000
 
+    MODERATION_PROVIDER: str = "groq"
+    MODERATION_API_KEY: str | None = None
+    MODERATION_MODEL: str = ""
+    MODERATION_TIMEOUT_SECONDS: float = 6.0
+    GROQ_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = None
+    CHAT_RATE_LIMIT_MAX_ATTEMPTS: int = 5
+    CHAT_RATE_LIMIT_WINDOW_SECONDS: float = 10.0
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8"

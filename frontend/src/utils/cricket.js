@@ -243,6 +243,21 @@ export function normalizeIncomingDeliveryEvent(payload) {
         return { kind: 'leaderboard_update', event: payload }
     }
 
+    if (
+        payload.type === 'chat_message' &&
+        typeof payload.match_id === 'string' &&
+        payload.message &&
+        typeof payload.message === 'object' &&
+        Number.isInteger(payload.message.id) &&
+        typeof payload.message.text === 'string'
+    ) {
+        return {
+            kind: 'chat_message',
+            match_id: payload.match_id,
+            message: payload.message
+        }
+    }
+
     if (payload.type === 'error') {
         return {
             kind: 'error',
@@ -440,4 +455,39 @@ export function applyBallStartToEligibility(eligibility, ball) {
             ? null
             : eligibility.reason || 'No open overs remaining in the current innings.'
     }
+}
+
+export function mergeChatMessages(existingMessages, incomingMessages, maxMessages = 200) {
+    const byId = new Map()
+
+    for (const msg of existingMessages || []) {
+        if (msg && Number.isInteger(msg.id)) {
+            byId.set(msg.id, msg)
+        }
+    }
+
+    for (const msg of incomingMessages || []) {
+        if (msg && Number.isInteger(msg.id)) {
+            byId.set(msg.id, msg)
+        }
+    }
+
+    const sorted = Array.from(byId.values()).sort((a, b) => a.id - b.id)
+    if (sorted.length > maxMessages) {
+        return sorted.slice(sorted.length - maxMessages)
+    }
+
+    return sorted
+}
+
+export function getInitials(displayName) {
+    const cleaned = String(displayName || '').trim()
+    if (!cleaned) {
+        return 'F'
+    }
+    const parts = cleaned.split(/\s+/).filter(Boolean)
+    if (parts.length >= 2) {
+        return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+    }
+    return cleaned.slice(0, 2).toUpperCase()
 }

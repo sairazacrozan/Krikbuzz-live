@@ -437,19 +437,23 @@ class LiveLeaderboardWebSocketTests(unittest.IsolatedAsyncioTestCase):
             )
             from app.realtime.publisher import publish_delivery_result
 
-            for _ in range(5):
+            pre_count = 0
+            while True:
                 res = await asyncio.to_thread(sim.run_once_sync)
                 await publish_delivery_result(app.state.publisher, res)
+                pre_count += 1
+                if res.match.legal_balls >= 5:
+                    break
 
-            received_5 = [json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0)) for _ in range(5)]
-            self.assertTrue(all(m["type"] == "ball" for m in received_5))
-            self.assertEqual([m["seq"] for m in received_5], [1, 2, 3, 4, 5])
+            received_pre = [json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0)) for _ in range(pre_count)]
+            self.assertTrue(all(m["type"] == "ball" for m in received_pre))
+            self.assertEqual([m["seq"] for m in received_pre], list(range(1, pre_count + 1)))
 
             # Confirm no extra notification sitting on the socket
             with self.assertRaises(TimeoutError):
                 await asyncio.wait_for(ws.recv(), timeout=0.15)
 
-            # Verify rollback of 6th ball emits neither ball nor leaderboard_update
+            # Verify rollback of next ball emits neither ball nor leaderboard_update
             with self.SessionLocal() as bad_db:
                 with patch("app.simulation.service.score_predictions_for_delivery", side_effect=RuntimeError("boom")):
                     with self.assertRaises(RuntimeError):
@@ -457,50 +461,60 @@ class LiveLeaderboardWebSocketTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TimeoutError):
                 await asyncio.wait_for(ws.recv(), timeout=0.15)
 
-            # 6th ball triggered via admin POST /api/matches/demo/simulate -> receives ball seq=6 AND leaderboard_update!
-            sim_status, _ = await asyncio.to_thread(self._http_simulate)
-            self.assertEqual(sim_status, 200)
+            # Complete Over 0 via admin POST /api/matches/demo/simulate -> receives ball + leaderboard_update!
+            over_end_seq = pre_count
+            while True:
+                sim_status, sim_body = await asyncio.to_thread(self._http_simulate)
+                self.assertEqual(sim_status, 200)
+                over_end_seq = sim_body["ball"]["seq"]
+                if sim_body["match"]["legal_balls"] >= 6 or sim_body["match"]["current_innings"] > 1:
+                    break
 
-            msg_ball6 = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
-            msg_lb = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
-
-            self.assertEqual(msg_ball6["type"], "ball")
-            self.assertEqual(msg_ball6["seq"], 6)
-            self.assertEqual(msg_lb, {
+            over_msgs = []
+            while True:
+                try:
+                    over_msgs.append(json.loads(await asyncio.wait_for(ws.recv(), timeout=0.4)))
+                except TimeoutError:
+                    break
+            lb_msgs = [m for m in over_msgs if m.get("type") == "leaderboard_update"]
+            self.assertEqual(len(lb_msgs), 1)
+            self.assertEqual(lb_msgs[0], {
                 "type": "leaderboard_update",
                 "match_id": "demo",
                 "match_cycle_id": 1,
                 "innings": 1,
                 "over_number": 0,
-                "delivery_seq": 6,
+                "delivery_seq": over_end_seq,
                 "predictions_scored": 1,
                 "predictions_voided": 0,
                 "reason": "over_scored",
             })
 
-            # Mark match COMPLETED, simulate next ball (starts Cycle 2) -> emits ball seq=7 + new_match_cycle notification!
+            # Mark match COMPLETED, simulate next ball (starts Cycle 2) -> emits ball + new_match_cycle notification!
             with self.SessionLocal() as db:
                 m = db.get(Match, "demo")
                 from app.models import MatchStatus
                 m.status = MatchStatus.COMPLETED
                 db.commit()
 
-            st_c2, _ = await asyncio.to_thread(self._http_simulate)
+            st_c2, c2_body = await asyncio.to_thread(self._http_simulate)
             self.assertEqual(st_c2, 200)
-            msg_ball7 = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
+            c2_start_seq = over_end_seq + 1
+            self.assertEqual(c2_body["ball"]["seq"], c2_start_seq)
+            msg_ball_c2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
             msg_cycle = json.loads(await asyncio.wait_for(ws.recv(), timeout=2.0))
-            self.assertEqual(msg_ball7["seq"], 7)
-            self.assertEqual(msg_ball7["match_cycle_id"], 2)
+            self.assertEqual(msg_ball_c2["seq"], c2_start_seq)
+            self.assertEqual(msg_ball_c2["match_cycle_id"], 2)
             self.assertEqual(msg_cycle["type"], "leaderboard_update")
             self.assertEqual(msg_cycle["match_cycle_id"], 2)
-            self.assertEqual(msg_cycle["delivery_seq"], 7)
+            self.assertEqual(msg_cycle["delivery_seq"], c2_start_seq)
             self.assertEqual(msg_cycle["reason"], "new_match_cycle")
 
-        # Predict Cycle 2 Over 1 (allowed after Ball 7 started Over 0) while disconnected
+        # Predict Cycle 2 Over 1 (allowed after Cycle 2 ball 1 started Over 0) while disconnected
         with self.SessionLocal() as db:
             create_prediction(db, self.fan_id, "demo", PredictionCreateRequest(innings=1, over=1, bucket="11+"))
         # Finish Over 0 and Over 1 in Cycle 2 while client is disconnected (handles any random extras)
-        last_seq = 7
+        last_seq = c2_start_seq
         for _ in range(30):
             st_off, sim_body = await asyncio.to_thread(self._http_simulate)
             self.assertEqual(st_off, 200)
@@ -508,15 +522,15 @@ class LiveLeaderboardWebSocketTests(unittest.IsolatedAsyncioTestCase):
             if sim_body["match"]["legal_balls"] >= 12 or sim_body["match"]["current_innings"] > 1:
                 break
 
-        # Client reconnects with since=6: replay sends ONLY balls [7..last_seq], NO leaderboard_update in replay, and REST recovers Cycle 2 leaderboard!
-        expected_count = last_seq - 6
-        async with websockets.connect(f"{self.ws_base}?matchId=demo&since=6") as ws_reconnected:
+        # Client reconnects with since=over_end_seq: replay sends ONLY balls [c2_start_seq..last_seq], NO leaderboard_update in replay!
+        expected_count = last_seq - over_end_seq
+        async with websockets.connect(f"{self.ws_base}?matchId=demo&since={over_end_seq}") as ws_reconnected:
             replayed = [
                 json.loads(await asyncio.wait_for(ws_reconnected.recv(), timeout=2.0))
                 for _ in range(expected_count)
             ]
             self.assertEqual([m["type"] for m in replayed], ["ball"] * expected_count)
-            self.assertEqual([m["seq"] for m in replayed], list(range(7, last_seq + 1)))
+            self.assertEqual([m["seq"] for m in replayed], list(range(c2_start_seq, last_seq + 1)))
 
         lb_status, lb_cycle2 = await asyncio.to_thread(self._http_get, "/api/matches/demo/leaderboard")
         self.assertEqual(lb_status, 200)

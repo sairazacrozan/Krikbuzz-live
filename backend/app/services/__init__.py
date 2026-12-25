@@ -24,7 +24,22 @@ _LEADERBOARD_EXPORTS = {
     "get_personal_leaderboard_stats",
 }
 
-__all__ = sorted(_PREDICTION_EXPORTS | _SCORING_EXPORTS | _LEADERBOARD_EXPORTS)
+_CHAT_EXPORTS = {
+    "DEFAULT_CHAT_HISTORY_LIMIT",
+    "MAX_CHAT_HISTORY_LIMIT",
+    "ModerationDecision",
+    "ModerationProvider",
+    "ModerationUnavailableError",
+    "RateLimitDecision",
+    "RateLimiter",
+    "RollingWindowRateLimiter",
+    "build_moderation_provider",
+    "create_chat_message",
+    "ensure_match_exists",
+    "list_chat_messages",
+}
+
+__all__ = sorted(_PREDICTION_EXPORTS | _SCORING_EXPORTS | _LEADERBOARD_EXPORTS | _CHAT_EXPORTS)
 
 
 def __getattr__(name: str) -> Any:
@@ -42,4 +57,9 @@ def __getattr__(name: str) -> Any:
         from app.services import leaderboard_service
 
         return getattr(leaderboard_service, name)
+    if name in _CHAT_EXPORTS:
+        for mod_name in ("chat_service", "moderation_service", "rate_limiter"):
+            mod = __import__(f"app.services.{mod_name}", fromlist=[name])
+            if hasattr(mod, name):
+                return getattr(mod, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

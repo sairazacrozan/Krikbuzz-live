@@ -112,6 +112,10 @@ export async function apiRequest(
             extractErrorMessage(data, response.status)
         )
         error.status = response.status
+        const retryAfterRaw = response.headers?.get?.('Retry-After')
+        if (retryAfterRaw && /^\d+$/.test(retryAfterRaw.trim())) {
+            error.retryAfter = Number(retryAfterRaw.trim())
+        }
 
         throw error
     }
@@ -234,4 +238,31 @@ export function getPersonalLeaderboardStats(matchId, token, { matchCycleId, ...o
             ...options
         }
     )
+}
+
+export function getChatMessages(
+    matchId,
+    { limit = 50, beforeId, afterId, ...options } = {}
+) {
+    const safeMatchId = encodeURIComponent(matchId)
+    const params = new URLSearchParams({
+        limit: String(Math.min(100, Math.max(1, Number(limit) || 50)))
+    })
+    if (beforeId != null) {
+        params.set('before_id', String(beforeId))
+    }
+    if (afterId != null) {
+        params.set('after_id', String(afterId))
+    }
+    return apiRequest(`/api/matches/${safeMatchId}/chat?${params.toString()}`, options)
+}
+
+export function sendChatMessage(matchId, text, token, options = {}) {
+    const safeMatchId = encodeURIComponent(matchId)
+    return apiRequest(`/api/matches/${safeMatchId}/chat`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ text }),
+        ...options
+    })
 }

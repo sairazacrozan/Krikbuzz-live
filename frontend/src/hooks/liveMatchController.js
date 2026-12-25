@@ -65,6 +65,7 @@ export function createLiveMatchController({
     let abortController = null
     let gapRecovering = false
     let snapshotRefreshing = false
+    const chatListeners = new Set()
 
     function emit() {
         if (!disposed) {
@@ -196,6 +197,22 @@ export function createLiveMatchController({
             }
             state.lastSyncedAt = nowFn()
             emit()
+            return
+        }
+
+        if (normalized.kind === 'chat_message') {
+            const expectedMatchId = state.match?.id || matchId
+            if (normalized.match_id !== expectedMatchId) {
+                return
+            }
+            state.lastSyncedAt = nowFn()
+            for (const listener of Array.from(chatListeners)) {
+                try {
+                    listener(normalized.message)
+                } catch {
+                    // Isolate subscriber errors from WebSocket receive loop
+                }
+            }
             return
         }
 
@@ -579,7 +596,18 @@ export function createLiveMatchController({
             windowTarget.removeEventListener('online', handleOnline)
             windowTarget.removeEventListener('offline', handleOffline)
         }
+        chatListeners.clear()
         closeSocketSafely()
+    }
+
+    function subscribeChatMessages(listener) {
+        if (typeof listener !== 'function' || disposed) {
+            return () => {}
+        }
+        chatListeners.add(listener)
+        return () => {
+            chatListeners.delete(listener)
+        }
     }
 
     return {
@@ -587,6 +615,7 @@ export function createLiveMatchController({
         retry,
         triggerSimulate,
         handleIncomingEvent,
+        subscribeChatMessages,
         dispose,
         getContiguousSeq: () => contiguousSeq,
         getSnapshot: () => ({ ...state })

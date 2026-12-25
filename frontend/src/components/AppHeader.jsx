@@ -3,7 +3,6 @@ import { LogOut, ShieldCheck, Trophy, User } from 'lucide-react'
 import ConnectionStatus from './ConnectionStatus'
 
 const UPCOMING_MODULES = [
-    'Fan Chat',
     'Ask the Match'
 ]
 
@@ -71,6 +70,10 @@ export default function AppHeader({
 
                     <a href="#leaderboard-section" className="nav-item nav-item--link">
                         Leaderboard
+                    </a>
+
+                    <a href="#fanchat-section" className="nav-item nav-item--link">
+                        Fan Chat
                     </a>
 
                     {UPCOMING_MODULES.map(moduleName => (

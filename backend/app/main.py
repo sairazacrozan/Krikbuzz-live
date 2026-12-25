@@ -12,6 +12,7 @@ from app.models.ball import Ball
 from app.models.match import Match
 from app.realtime import ConnectionManager, InMemoryEventPublisher
 from app.routers.auth import router as auth_router
+from app.routers.chat import router as chat_router
 from app.routers.leaderboard import router as leaderboard_router
 from app.routers.matches import router as matches_router
 from app.routers.predictions import router as predictions_router
@@ -115,6 +116,7 @@ app.include_router(auth_router)
 app.include_router(matches_router)
 app.include_router(predictions_router)
 app.include_router(leaderboard_router)
+app.include_router(chat_router)
 app.include_router(ws_router)
 
 

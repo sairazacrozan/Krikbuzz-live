@@ -1,6 +1,7 @@
 import AdminControls from '../components/AdminControls'
 import AppHeader from '../components/AppHeader'
 import BallFeed from '../components/BallFeed'
+import FanChat from '../components/FanChat'
 import LiveLeaderboard from '../components/LiveLeaderboard'
 import LiveScoreboard from '../components/LiveScoreboard'
 import MyPredictions from '../components/MyPredictions'
@@ -8,6 +9,7 @@ import PersonalPredictionStats from '../components/PersonalPredictionStats'
 import PredictionPanel from '../components/PredictionPanel'
 import RecentDeliveries from '../components/RecentDeliveries'
 import { useAuth } from '../context/useAuth'
+import { useFanChat } from '../hooks/useFanChat'
 import { useLiveMatch } from '../hooks/useLiveMatch'
 import { usePredictionLeaderboard } from '../hooks/usePredictionLeaderboard'
 
@@ -28,8 +30,33 @@ export default function Dashboard() {
         simulateError,
         sessionExpired,
         retry,
-        triggerSimulate
+        triggerSimulate,
+        subscribeChatMessages
     } = useLiveMatch('demo')
+
+    const {
+        messages,
+        loadingHistory,
+        loadingOlder,
+        hasMoreOlder,
+        historyError,
+        sending,
+        sendError,
+        moderationReason,
+        aiUnavailable,
+        rateLimitSeconds,
+        authExpired: chatAuthExpired,
+        lastAnnouncement: chatAnnouncement,
+        sendMessage,
+        loadOlderMessages,
+        retryHistory,
+        clearSendError
+    } = useFanChat({
+        matchId: 'demo',
+        token,
+        replaySyncCount,
+        subscribeChatMessages
+    })
 
     const {
         eligibility,
@@ -173,6 +200,28 @@ export default function Dashboard() {
                             onSelectCycle={setLeaderboardCycle}
                             onPageChange={setLeaderboardPage}
                             onRefresh={refreshLeaderboard}
+                        />
+
+                        <FanChat
+                            messages={messages}
+                            currentUserId={user?.id}
+                            connectionState={connectionState}
+                            loadingHistory={loadingHistory}
+                            loadingOlder={loadingOlder}
+                            hasMoreOlder={hasMoreOlder}
+                            historyError={historyError}
+                            sending={sending}
+                            sendError={sendError}
+                            moderationReason={moderationReason}
+                            aiUnavailable={aiUnavailable}
+                            rateLimitSeconds={rateLimitSeconds}
+                            authExpired={chatAuthExpired}
+                            lastAnnouncement={chatAnnouncement}
+                            onSendMessage={sendMessage}
+                            onLoadOlder={loadOlderMessages}
+                            onRetryHistory={retryHistory}
+                            onClearError={clearSendError}
+                            onSignOut={logout}
                         />
                     </div>
                 </div>

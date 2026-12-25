@@ -9,8 +9,10 @@ import {
     formatBallDescription,
     getChaseSummary,
     getDeliveryBadge,
+    getInitials,
     getPredictionStatusMeta,
     isNewerMatchState,
+    mergeChatMessages,
     mergeDeliveries,
     normalizeIncomingDeliveryEvent,
     toDisplayOverNumber
@@ -257,4 +259,22 @@ test('prediction helpers map zero-based overs, status badges, and illegal-ball o
     assert.deepEqual(updated.available_overs, [2])
     assert.equal(updated.next_available_over, 2)
     assert.equal(updated.can_predict, true)
+})
+
+test('chat helpers handle chat_message normalization, ID deduplication, and initials', () => {
+    const normalized = normalizeIncomingDeliveryEvent({
+        type: 'chat_message',
+        match_id: 'demo',
+        message: { id: 5, user_id: 2, display_name: 'CricketKing', text: 'Sixer!', created_at: '2026-12-25T00:00:00Z' }
+    })
+    assert.equal(normalized.kind, 'chat_message')
+    assert.equal(normalized.message.id, 5)
+
+    const merged = mergeChatMessages(
+        [{ id: 3, text: 'Three' }, { id: 1, text: 'One' }],
+        [{ id: 2, text: 'Two' }, { id: 3, text: 'Three' }]
+    )
+    assert.deepEqual(merged.map(m => m.id), [1, 2, 3])
+    assert.equal(getInitials('Alice Fan'), 'AF')
+    assert.equal(getInitials('CricketKing'), 'CR')
 })
