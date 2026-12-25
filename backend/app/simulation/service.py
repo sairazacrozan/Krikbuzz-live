@@ -153,6 +153,15 @@ def generate_next_delivery(
         )
 
         ball = apply_delivery_to_match(match, chosen_outcome)
+        from app.services.ai_cricket_service import (
+            generate_factual_ball_commentary,
+            snapshot_ball_for_commentary,
+        )
+
+        ball.commentary = generate_factual_ball_commentary(
+            snapshot_ball_for_commentary(ball, match)
+        )
+        ball.commentary_source = "pending"
         db.add(ball)
         db.flush()
 

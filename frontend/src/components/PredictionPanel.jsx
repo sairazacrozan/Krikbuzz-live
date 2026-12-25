@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
     AlertCircle,
     CheckCircle2,
@@ -35,7 +35,7 @@ function resolveEmptyNotice(match, eligibility) {
     return 'No open overs are currently available to predict in this innings.'
 }
 
-export default function PredictionPanel({
+function PredictionPanel({
     match,
     eligibility,
     loading,
@@ -240,3 +240,5 @@ export default function PredictionPanel({
         </section>
     )
 }
+
+export default memo(PredictionPanel)

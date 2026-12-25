@@ -70,6 +70,7 @@ class BallResponse(BaseModel):
     score_legal_balls: int
     score_overs: str
     commentary: str | None
+    commentary_source: str = "fallback"
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -160,6 +161,7 @@ def serialize_ball(ball: Ball) -> BallResponse:
         score_legal_balls=ball.score_legal_balls,
         score_overs=format_overs(ball.score_legal_balls),
         commentary=ball.commentary,
+        commentary_source=getattr(ball, "commentary_source", "fallback") or "fallback",
         created_at=ball.created_at,
     )
 

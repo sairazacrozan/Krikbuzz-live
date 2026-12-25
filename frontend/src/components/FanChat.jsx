@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import {
     AlertTriangle,
     ArrowDown,
@@ -21,7 +21,7 @@ const CONNECTION_LABELS = {
     offline: 'Offline'
 }
 
-export default function FanChat({
+function FanChat({
     messages,
     currentUserId,
     connectionState,
@@ -118,9 +118,20 @@ export default function FanChat({
                 </div>
 
                 <div className="chat-header-badges">
-                    <span className="ai-mod-pill" title="Messages are screened by AI moderation before posting">
-                        <ShieldCheck size={13} aria-hidden="true" />
-                        <span>AI Moderated</span>
+                    <span
+                        className={`ai-mod-pill ${aiUnavailable ? 'ai-mod-pill--offline' : ''}`}
+                        title={
+                            aiUnavailable
+                                ? 'AI moderation provider is temporarily unavailable; new posts paused safely'
+                                : 'Messages are screened by AI moderation before posting'
+                        }
+                    >
+                        {aiUnavailable ? (
+                            <ShieldAlert size={13} aria-hidden="true" />
+                        ) : (
+                            <ShieldCheck size={13} aria-hidden="true" />
+                        )}
+                        <span>{aiUnavailable ? 'Moderation Offline' : 'AI Moderated'}</span>
                     </span>
                     <span className={`chat-conn-pill chat-conn--${connectionState}`}>
                         {connLabel}
@@ -302,3 +313,5 @@ export default function FanChat({
         </section>
     )
 }
+
+export default memo(FanChat)

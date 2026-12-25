@@ -1,6 +1,7 @@
+import { memo } from 'react'
 import { Play, ShieldAlert } from 'lucide-react'
 
-export default function AdminControls({
+function AdminControls({
     isAdmin,
     simulating,
     simulateError,
@@ -55,3 +56,5 @@ export default function AdminControls({
         </section>
     )
 }
+
+export default memo(AdminControls)

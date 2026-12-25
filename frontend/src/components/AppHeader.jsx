@@ -1,17 +1,48 @@
+import { memo, useEffect, useState } from 'react'
 import { LogOut, ShieldCheck, Trophy, User } from 'lucide-react'
 
 import ConnectionStatus from './ConnectionStatus'
 
-const UPCOMING_MODULES = []
+const NAV_SECTIONS = [
+    { id: 'scoreboard-section', label: 'Match Centre' },
+    { id: 'predictions-section', label: 'Predictions' },
+    { id: 'leaderboard-section', label: 'Leaderboard' },
+    { id: 'fanchat-section', label: 'Fan Chat' },
+    { id: 'ask-match-section', label: 'Ask the Match' }
+]
 
-export default function AppHeader({
+function AppHeader({
     user,
     onLogout,
     connectionState,
     isStale,
     onRetry
 }) {
+    const [activeSection, setActiveSection] = useState('scoreboard-section')
     const isAdmin = user?.role === 'admin'
+
+    useEffect(() => {
+        if (typeof IntersectionObserver === 'undefined') {
+            return undefined
+        }
+
+        const observer = new IntersectionObserver(
+            entries => {
+                const visible = entries
+                    .filter(entry => entry.isIntersecting)
+                    .sort((a, b) => b.intersectionRatio - a.intersectionRatio)
+                if (visible.length > 0 && visible[0].target.id) {
+                    setActiveSection(visible[0].target.id)
+                }
+            },
+            { rootMargin: '-18% 0px -55% 0px', threshold: [0.15, 0.4] }
+        )
+
+        const targets = NAV_SECTIONS.map(item => document.getElementById(item.id)).filter(Boolean)
+        targets.forEach(el => observer.observe(el))
+
+        return () => observer.disconnect()
+    }, [])
 
     return (
         <header className="app-header">
@@ -23,7 +54,7 @@ export default function AppHeader({
                         </div>
                         <div>
                             <h1 className="brand-title">Krikbuzz Live</h1>
-                            <p className="brand-subtitle">Match Centre</p>
+                            <p className="brand-subtitle">Live Cricket Match Centre</p>
                         </div>
                     </div>
 
@@ -58,38 +89,24 @@ export default function AppHeader({
                 </div>
 
                 <nav className="module-nav" aria-label="Match Centre sections">
-                    <a href="#scoreboard-section" className="nav-item nav-item--active" aria-current="page">
-                        Live Match Centre
-                    </a>
-
-                    <a href="#predictions-section" className="nav-item nav-item--link">
-                        Predictions
-                    </a>
-
-                    <a href="#leaderboard-section" className="nav-item nav-item--link">
-                        Leaderboard
-                    </a>
-
-                    <a href="#fanchat-section" className="nav-item nav-item--link">
-                        Fan Chat
-                    </a>
-
-                    <a href="#ask-match-section" className="nav-item nav-item--link">
-                        Ask the Match
-                    </a>
-
-                    {UPCOMING_MODULES.map(moduleName => (
-                        <span
-                            key={moduleName}
-                            className="nav-item nav-item--upcoming"
-                            aria-label={`${moduleName} — upcoming phase`}
-                        >
-                            <span>{moduleName}</span>
-                            <span className="soon-tag">Soon</span>
-                        </span>
-                    ))}
+                    {NAV_SECTIONS.map(section => {
+                        const isActive = activeSection === section.id
+                        return (
+                            <a
+                                key={section.id}
+                                href={`#${section.id}`}
+                                className={`nav-item ${isActive ? 'nav-item--active' : 'nav-item--link'}`}
+                                aria-current={isActive ? 'location' : undefined}
+                                onClick={() => setActiveSection(section.id)}
+                            >
+                                {section.label}
+                            </a>
+                        )
+                    })}
                 </nav>
             </div>
         </header>
     )
 }
+
+export default memo(AppHeader)

@@ -1,6 +1,7 @@
+import { memo } from 'react'
 import { Award, RefreshCw, ShieldAlert } from 'lucide-react'
 
-export default function PersonalPredictionStats({
+function PersonalPredictionStats({
     stats,
     loading,
     error,
@@ -112,3 +113,5 @@ export default function PersonalPredictionStats({
         </section>
     )
 }
+
+export default memo(PersonalPredictionStats)

@@ -189,8 +189,75 @@ class Phase7AiApiAndCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(st_ok, 200)
         self.assertEqual(body_ok["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(body_ok["verification_status"], "verified_ai")
         self.assertIn("4/1", body_ok["answer"])
         self.assertEqual(len(body_ok["grounded_facts"]), 2)
+
+        # Fabricated score claim -> caught by validator and replaced with verified deterministic stats
+        class FabricatedScoreRes:
+            data = {"answer": "They are cruising at 245/3 right now!", "grounded_facts": []}
+            model = "gemini-3.5-flash-lite"
+
+        with patch.object(self.mock_client, "generate_json", return_value=FabricatedScoreRes()):
+            st_fab, _, body_fab = await call_asgi(
+                "POST",
+                "/api/matches/demo/ask",
+                body={"question": "How many runs have they scored?"},
+                headers={"Authorization": f"Bearer {self.fan_token}"},
+            )
+        self.assertEqual(st_fab, 200)
+        self.assertEqual(body_fab["verification_status"], "deterministic_fallback")
+        self.assertIn("4/1", body_fab["answer"])
+        self.assertNotIn("245/3", body_fab["answer"])
+
+        # Incorrect run rate claim -> caught by validator and replaced deterministically
+        class BadRateRes:
+            data = {"answer": "The current run rate is 31.50 runs per over.", "grounded_facts": []}
+            model = "gemini-3.5-flash-lite"
+
+        with patch.object(self.mock_client, "generate_json", return_value=BadRateRes()):
+            st_rate, _, body_rate = await call_asgi(
+                "POST",
+                "/api/matches/demo/ask",
+                body={"question": "What is the current run rate?"},
+                headers={"Authorization": f"Bearer {self.fan_token}"},
+            )
+        self.assertEqual(st_rate, 200)
+        self.assertEqual(body_rate["verification_status"], "deterministic_fallback")
+        self.assertIn("12.00", body_rate["answer"])
+
+        # Unsupported off-topic question -> handled cleanly without calling Gemini or fabricating
+        st_unsup, _, body_unsup = await call_asgi(
+            "POST",
+            "/api/matches/demo/ask",
+            body={"question": "What is the stadium weather and player age?"},
+            headers={"Authorization": f"Bearer {self.fan_token}"},
+        )
+        self.assertEqual(st_unsup, 200)
+        self.assertEqual(body_unsup["verification_status"], "deterministic_fallback")
+        self.assertIn("4/1", body_unsup["answer"])
+
+        # Previous-cycle isolation: transitioning to Cycle 2 resets active context strictly to Cycle 2
+        from app.simulation.rules import start_new_match_cycle
+        with self.SessionLocal() as db:
+            m = db.get(Match, "demo")
+            start_new_match_cycle(m)
+            db.commit()
+            generate_next_delivery(db, match_id="demo", outcome=DeliveryOutcome(runs_off_bat=1))
+            ctx_c2 = build_grounded_match_context(db, match_id="demo")
+        self.assertEqual(ctx_c2["match_cycle_id"], 2)
+        self.assertEqual(ctx_c2["runs"], 1)
+        self.assertEqual(ctx_c2["wickets"], 0)
+        self.assertEqual(ctx_c2["total_deliveries_in_scope"], 1)
+
+        # Persistent innings summary survives after memory cache clear
+        st_hist_sum, _, hist_sum = await call_asgi("GET", "/api/matches/demo/summary?match_cycle_id=1&innings=1")
+        self.assertEqual(st_hist_sum, 200)
+        # Subsequent call with Gemini failing still loads persisted summary from DB!
+        with patch.object(self.mock_client, "generate_json", side_effect=GeminiUnavailableError("down")):
+            st_reloaded, _, reloaded_sum = await call_asgi("GET", "/api/matches/demo/summary?match_cycle_id=1&innings=1")
+        self.assertEqual(st_reloaded, 200)
+        self.assertEqual(reloaded_sum["summary"], hist_sum["summary"])
 
         # Safety blocked -> 422
         with patch.object(self.mock_client, "generate_json", side_effect=GeminiSafetyBlockedError("Blocked")):
@@ -202,13 +269,13 @@ class Phase7AiApiAndCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(st_safety, 422)
 
-        # Summary endpoint returns fallback cleanly when quota/AI fails
+        # Summary endpoint returns fallback cleanly when live cycle AI fails
         with patch.object(self.mock_client, "generate_json", side_effect=GeminiUnavailableError("busy")):
             st_sum, _, sum_body = await call_asgi("GET", "/api/matches/demo/summary")
         self.assertEqual(st_sum, 200)
         self.assertEqual(sum_body["source"], "fallback")
-        self.assertEqual(sum_body["stats_snapshot"]["runs"], 4)
-        self.assertEqual(sum_body["stats_snapshot"]["wickets"], 1)
+        self.assertEqual(sum_body["stats_snapshot"]["runs"], 1)
+        self.assertEqual(sum_body["stats_snapshot"]["wickets"], 0)
 
     async def test_async_commentary_coordinator_never_blocks_and_broadcasts_over_ws(self):
         event_publisher._last_published_seq.clear()
@@ -266,6 +333,30 @@ class Phase7AiApiAndCoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 with self.SessionLocal() as verify_db:
                     b3 = verify_db.query(Ball).filter(Ball.match_id == "demo", Ball.seq == 3).one()
                     self.assertEqual(b3.commentary, "Crisp cover drive racing past point for four!")
+                    self.assertEqual(b3.commentary_source, "ai")
+
+                # Stale delayed commentary cannot overwrite already-settled 'ai' ball
+                overwritten = coordinator._persist_ball_commentary_sync(
+                    "demo", 3, "Late stale fallback", "fallback"
+                )
+                self.assertFalse(overwritten)
+
+                # Replay REST API preserves commentary_source='ai' after reconnect/reload
+                st_replay, _, replay_body = await call_asgi("GET", "/api/matches/demo/balls?since=0")
+                self.assertEqual(st_replay, 200)
+                ball_3_api = next(b for b in replay_body["balls"] if b["seq"] == 3)
+                self.assertEqual(ball_3_api["commentary_source"], "ai")
+
+                # Recovery finalizes any pending deliveries left from a simulated crash
+                with self.SessionLocal() as db:
+                    res4 = generate_next_delivery(db, match_id="demo", outcome=DeliveryOutcome(runs_off_bat=2))
+                    self.assertEqual(res4.ball.commentary_source, "pending")
+                    self.assertIsNotNone(res4.ball.commentary)
+                recovered_count = coordinator.recover_unfinished_commentary_sync()
+                self.assertGreaterEqual(recovered_count, 1)
+                with self.SessionLocal() as db:
+                    b4 = db.query(Ball).filter(Ball.match_id == "demo", Ball.seq == 4).one()
+                    self.assertEqual(b4.commentary_source, "fallback")
         finally:
             await coordinator.stop()
             server.should_exit = True

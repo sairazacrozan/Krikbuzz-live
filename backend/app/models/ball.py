@@ -175,6 +175,13 @@ class Ball(Base):
         nullable=True,
     )
 
+    commentary_source: Mapped[str] = mapped_column(
+        String(16),
+        default="fallback",
+        server_default="fallback",
+        nullable=False,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

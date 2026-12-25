@@ -1,10 +1,11 @@
+import { memo } from 'react'
 import { AlertTriangle, RefreshCw, Trophy } from 'lucide-react'
 
 import MatchStatus from './MatchStatus'
 import PlayerInformation from './PlayerInformation'
 import TeamScore from './TeamScore'
 
-export default function LiveScoreboard({
+function LiveScoreboard({
     match,
     loading,
     initialError,
@@ -89,3 +90,5 @@ export default function LiveScoreboard({
         </section>
     )
 }
+
+export default memo(LiveScoreboard)

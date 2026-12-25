@@ -2039,6 +2039,83 @@ form {
   color: #94a3b8;
 }
 
+/* Phase 8 Visual Polish: Team Crests, Chase Progress & AI Badges */
+.team-crest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  background: #1e293b;
+  color: #cbd5e1;
+  margin-right: 6px;
+}
+
+.team-crest--active {
+  background: #22c55e;
+  color: #052e16;
+}
+
+.chase-progress-track {
+  margin-top: 8px;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #0b1322;
+  overflow: hidden;
+}
+
+.chase-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #22c55e;
+  transition: width 0.25s ease;
+}
+
+.ai-mod-pill--offline {
+  background: #422006;
+  border-color: #a16207;
+  color: #fde68a;
+}
+
+.qa-source-badge {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.qa-source--ai {
+  background: #052e16;
+  border: 1px solid #166534;
+  color: #4ade80;
+}
+
+.qa-source--det {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #cbd5e1;
+}
+
+.qa-meta-footer {
+  font-size: 11px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.feed-tag--ai {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1024px) {
   .match-centre-grid,

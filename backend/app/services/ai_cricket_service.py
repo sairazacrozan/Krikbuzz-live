@@ -350,12 +350,109 @@ def generate_innings_summary_text(
     return fallback, "fallback"
 
 
+_UNSUPPORTED_TOPIC_PATTERNS = (
+    r"\bweather\b",
+    r"\btemperature\b",
+    r"\bpitch report\b",
+    r"\btoss\b",
+    r"\bipl\b",
+    r"\bcareer\b",
+    r"\bage\b",
+    r"\bbirthday\b",
+    r"\bnet worth\b",
+    r"\bstadium crowd\b",
+    r"\battendance\b",
+    r"\bumpire name\b",
+    r"\bworld cup\b",
+)
+
+
+def _build_deterministic_grounded_answer(
+    question: str,
+    context: dict,
+    *,
+    reason_prefix: str = "",
+) -> tuple[str, list[str]]:
+    """Construct a verified deterministic response exclusively from persisted match facts."""
+    crr = f"{float(context.get('current_run_rate', 0.0)):.2f}"
+    facts = [
+        f"Score: {context['runs']}/{context['wickets']} ({context['overs']} ov, Cycle #{context['match_cycle_id']})",
+        f"Current Run Rate: {crr}",
+    ]
+    if context.get("target_score") is not None:
+        rrr = context.get("required_run_rate")
+        rrr_txt = f"{float(rrr):.2f}" if rrr is not None else "N/A"
+        facts.append(f"Target: {context['target_score']} (RRR: {rrr_txt})")
+    if context.get("top_batters"):
+        top_b = context["top_batters"][0]
+        facts.append(f"Top Batter: {top_b['batter']} ({top_b['runs']} off {top_b['balls']}b)")
+    if context.get("top_bowlers"):
+        top_bw = context["top_bowlers"][0]
+        facts.append(f"Top Bowler: {top_bw['bowler']} ({top_bw['wickets']}/{top_bw['runs_conceded']})")
+
+    prefix = f"{reason_prefix} " if reason_prefix else ""
+    result_part = f" Result: {context['result']}." if context.get("result") else ""
+    summary = (
+        f"{prefix}Verified Cycle #{context['match_cycle_id']} stats: "
+        f"{context['batting_team']} are {context['runs']}/{context['wickets']} in "
+        f"{context['overs']} overs (CRR {crr})."
+        f"{' Target ' + str(context['target_score']) + '.' if context.get('target_score') else ''}"
+        f"{result_part}"
+    ).strip()
+    return summary, facts[:4]
+
+
+def _verify_numeric_grounding(answer: str, context: dict) -> bool:
+    """Reject AI responses containing fabricated X/Y scores or inconsistent run rates."""
+    valid_scores = {f"{context['runs']}/{context['wickets']}"}
+    for inn in context.get("innings_breakdown", []):
+        valid_scores.add(f"{inn['runs']}/{inn['wickets']}")
+    for bw in context.get("top_bowlers", []):
+        valid_scores.add(f"{bw['wickets']}/{bw['runs_conceded']}")
+    for ball in context.get("recent_deliveries", []):
+        score_str = str(ball.get("score", "")).split(" ", 1)[0]
+        if score_str:
+            valid_scores.add(score_str)
+
+    for claimed_score in re.findall(r"\b\d+/\d+\b", answer):
+        if claimed_score not in valid_scores:
+            logger.warning("Rejected ungrounded score claim %s in AI QA output", claimed_score)
+            return False
+
+    valid_rates = [float(context.get("current_run_rate", 0.0))]
+    if context.get("required_run_rate") is not None:
+        valid_rates.append(float(context["required_run_rate"]))
+    for inn in context.get("innings_breakdown", []):
+        valid_rates.append(float(inn.get("run_rate", 0.0)))
+
+    for claimed_rate_str in re.findall(
+        r"(?:run\s*rate|crr|rrr|required\s*rate)[^\d.\n]{0,20}(\d+(?:\.\d+)?)",
+        answer,
+        flags=re.IGNORECASE,
+    ):
+        claimed_rate = float(claimed_rate_str)
+        if not any(abs(claimed_rate - vr) <= 0.15 for vr in valid_rates):
+            logger.warning("Rejected ungrounded run-rate claim %s in AI QA output", claimed_rate)
+            return False
+
+    return True
+
+
 def answer_match_question(
     question: str,
     grounded_context: dict,
     gemini_client: GeminiClient | None,
-) -> tuple[str, list[str], str]:
+) -> tuple[str, list[str], str, Literal["verified_ai", "deterministic_fallback"]]:
     """Answer a fan question strictly grounded in persisted PostgreSQL match facts."""
+    lowered_q = question.lower()
+    if any(re.search(pat, lowered_q) for pat in _UNSUPPORTED_TOPIC_PATTERNS):
+        det_ans, det_facts = _build_deterministic_grounded_answer(
+            question,
+            grounded_context,
+            reason_prefix="Only live persisted match events and scoreboard stats are available (external trivia/weather/career stats are not stored).",
+        )
+        return det_ans, det_facts, "grounded-verifier", "deterministic_fallback"
+
     if gemini_client is None:
         raise GeminiUnavailableError("AI Ask the Match is not configured right now.")
 
@@ -379,9 +476,18 @@ def answer_match_question(
 
     raw_answer = res.data.get("answer")
     if not isinstance(raw_answer, str) or not raw_answer.strip():
-        raise GeminiUnavailableError("AI Ask the Match returned an empty answer.")
+        det_ans, det_facts = _build_deterministic_grounded_answer(question, grounded_context)
+        return det_ans, det_facts, "grounded-verifier", "deterministic_fallback"
 
     cleaned_answer = re.sub(r"\s+", " ", raw_answer).strip()[:650]
+    if not _verify_numeric_grounding(cleaned_answer, grounded_context):
+        det_ans, det_facts = _build_deterministic_grounded_answer(
+            question,
+            grounded_context,
+            reason_prefix="Replaced unverified numeric phrasing with verified match figures:",
+        )
+        return det_ans, det_facts, "grounded-verifier", "deterministic_fallback"
+
     raw_facts = res.data.get("grounded_facts", [])
     facts: list[str] = []
     if isinstance(raw_facts, list):
@@ -389,4 +495,4 @@ def answer_match_question(
             if isinstance(item, str) and item.strip():
                 facts.append(re.sub(r"\s+", " ", item).strip()[:140])
 
-    return cleaned_answer, facts, res.model
+    return cleaned_answer, facts, res.model, "verified_ai"

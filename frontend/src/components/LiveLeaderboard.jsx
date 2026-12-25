@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import {
     AlertTriangle,
     ChevronLeft,
@@ -18,7 +18,7 @@ function getMedalVariant(rank) {
     return 'default'
 }
 
-export default function LiveLeaderboard({
+function LiveLeaderboard({
     leaderboard,
     personalStats,
     currentUserId,
@@ -237,3 +237,5 @@ export default function LiveLeaderboard({
         </section>
     )
 }
+
+export default memo(LiveLeaderboard)

@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 import AdminControls from '../components/AdminControls'
 import AppHeader from '../components/AppHeader'
 import AskTheMatch from '../components/AskTheMatch'
@@ -118,6 +119,9 @@ export default function Dashboard() {
     })
 
     const isAdmin = user?.role === 'admin'
+    const handleSimulate = useCallback(() => {
+        return triggerSimulate(token)
+    }, [triggerSimulate, token])
 
     return (
         <div className="dashboard-shell">
@@ -152,7 +156,7 @@ export default function Dashboard() {
                             simulating={simulating}
                             simulateError={simulateError}
                             sessionExpired={sessionExpired}
-                            onSimulate={() => triggerSimulate(token)}
+                            onSimulate={handleSimulate}
                             onSignOut={logout}
                         />
                     </div>

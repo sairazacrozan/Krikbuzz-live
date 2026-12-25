@@ -1,8 +1,9 @@
+import { memo } from 'react'
 import DeliveryBadge from './DeliveryBadge'
 
 const RECENT_LIMIT = 18
 
-export default function RecentDeliveries({ balls, match, loading }) {
+function RecentDeliveries({ balls, match, loading }) {
     if (loading && !match) {
         return (
             <section className="card recent-card" aria-busy="true" aria-label="Loading recent deliveries">
@@ -58,3 +59,5 @@ export default function RecentDeliveries({ balls, match, loading }) {
         </section>
     )
 }
+
+export default memo(RecentDeliveries)

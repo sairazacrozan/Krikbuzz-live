@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
     AlertTriangle,
     HelpCircle,
@@ -18,7 +18,7 @@ const QUICK_QUESTIONS = [
 
 const MAX_QUESTION_LENGTH = 300
 
-export default function AskTheMatch({
+function AskTheMatch({
     qaHistory,
     asking,
     askError,
@@ -175,29 +175,40 @@ export default function AskTheMatch({
                     </div>
                 ) : (
                     <ul className="qa-list">
-                        {qaHistory.map((item, idx) => (
-                            <li key={`${item.answered_at}-${idx}`} className="qa-item">
-                                <div className="qa-q-row">
-                                    <span className="qa-q-text">{item.question}</span>
-                                    <span className="chat-timestamp">
-                                        {formatClockTime(item.answered_at)}
-                                    </span>
-                                </div>
-                                <p className="qa-answer-text">{item.answer}</p>
-                                {Array.isArray(item.grounded_facts) && item.grounded_facts.length > 0 && (
-                                    <div className="qa-facts-row">
-                                        {item.grounded_facts.map((fact, fIdx) => (
-                                            <span key={fIdx} className="qa-fact-chip">
-                                                {fact}
-                                            </span>
-                                        ))}
+                        {qaHistory.map((item, idx) => {
+                            const isVerifiedAi = item.verification_status !== 'deterministic_fallback'
+                            return (
+                                <li key={`${item.answered_at}-${idx}`} className="qa-item">
+                                    <div className="qa-q-row">
+                                        <span className="qa-q-text">{item.question}</span>
+                                        <span className={`qa-source-badge ${isVerifiedAi ? 'qa-source--ai' : 'qa-source--det'}`}>
+                                            {isVerifiedAi ? 'Verified AI' : 'Verified Stats Fallback'}
+                                        </span>
                                     </div>
-                                )}
-                            </li>
-                        ))}
+                                    <p className="qa-answer-text">{item.answer}</p>
+                                    {Array.isArray(item.grounded_facts) && item.grounded_facts.length > 0 && (
+                                        <div className="qa-facts-row">
+                                            {item.grounded_facts.map((fact, fIdx) => (
+                                                <span key={fIdx} className="qa-fact-chip">
+                                                    {fact}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <div className="qa-meta-footer">
+                                        <span>
+                                            Cycle #{item.match_cycle_id} · Model: {item.model} · Fresh as of{' '}
+                                            {formatClockTime(item.answered_at)}
+                                        </span>
+                                    </div>
+                                </li>
+                            )
+                        })}
                     </ul>
                 )}
             </div>
         </section>
     )
 }
+
+export default memo(AskTheMatch)

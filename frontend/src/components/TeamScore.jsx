@@ -1,20 +1,32 @@
+import { memo } from 'react'
 import { getChaseSummary, getTeamFullName } from '../utils/cricket'
 
-export default function TeamScore({ match }) {
+function TeamScore({ match }) {
     const battingName = getTeamFullName(match, match.batting_team)
     const bowlingName = getTeamFullName(match, match.bowling_team)
     const chase = getChaseSummary(match)
+    const isTeamABatting = match.batting_team === match.team_a_short
+    const chasePct =
+        chase && match.target_score > 0
+            ? Math.min(100, Math.max(0, Math.round((match.runs / match.target_score) * 100)))
+            : 0
 
     return (
         <div className="team-score-section">
             <div className="matchup-header">
                 <div className="teams-headline">
-                    <span className="team-chip team-chip--batting">
-                        {match.team_a_name} ({match.team_a_short})
+                    <span className={`team-chip ${isTeamABatting ? 'team-chip--batting' : ''}`}>
+                        <span className={`team-crest ${isTeamABatting ? 'team-crest--active' : ''}`} aria-hidden="true">
+                            {match.team_a_short}
+                        </span>
+                        <span>{match.team_a_name}</span>
                     </span>
                     <span className="vs-divider">vs</span>
-                    <span className="team-chip">
-                        {match.team_b_name} ({match.team_b_short})
+                    <span className={`team-chip ${!isTeamABatting ? 'team-chip--batting' : ''}`}>
+                        <span className={`team-crest ${!isTeamABatting ? 'team-crest--active' : ''}`} aria-hidden="true">
+                            {match.team_b_short}
+                        </span>
+                        <span>{match.team_b_name}</span>
                     </span>
                 </div>
                 <p className="simulated-notice">
@@ -87,11 +99,23 @@ export default function TeamScore({ match }) {
 
             {chase && (
                 <div className="chase-banner" role="status">
-                    <strong>{match.batting_team}</strong> needs{' '}
-                    <strong>{chase.runsNeeded}</strong>{' '}
-                    {chase.runsNeeded === 1 ? 'run' : 'runs'} from{' '}
-                    <strong>{chase.ballsRemaining}</strong>{' '}
-                    {chase.ballsRemaining === 1 ? 'ball' : 'balls'}
+                    <div className="chase-banner-text">
+                        <strong>{match.batting_team}</strong> needs{' '}
+                        <strong>{chase.runsNeeded}</strong>{' '}
+                        {chase.runsNeeded === 1 ? 'run' : 'runs'} from{' '}
+                        <strong>{chase.ballsRemaining}</strong>{' '}
+                        {chase.ballsRemaining === 1 ? 'ball' : 'balls'}
+                    </div>
+                    <div
+                        className="chase-progress-track"
+                        role="progressbar"
+                        aria-label="Run chase progress"
+                        aria-valuenow={chasePct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                    >
+                        <div className="chase-progress-fill" style={{ width: `${chasePct}%` }} />
+                    </div>
                 </div>
             )}
 
@@ -103,3 +127,5 @@ export default function TeamScore({ match }) {
         </div>
     )
 }
+
+export default memo(TeamScore)

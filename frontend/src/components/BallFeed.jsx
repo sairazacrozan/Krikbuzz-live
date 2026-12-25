@@ -1,4 +1,5 @@
-import { Activity } from 'lucide-react'
+import { memo } from 'react'
+import { Activity, Sparkles } from 'lucide-react'
 
 import { formatBallDescription, formatClockTime } from '../utils/cricket'
 import DeliveryBadge from './DeliveryBadge'
@@ -26,7 +27,7 @@ function groupBallsNewestFirst(balls) {
     return groups
 }
 
-export default function BallFeed({ balls, match, loading }) {
+function BallFeed({ balls, match, loading }) {
     if (loading && balls.length === 0) {
         return (
             <section className="card feed-card" aria-busy="true" aria-label="Loading ball-by-ball feed">
@@ -99,8 +100,11 @@ export default function BallFeed({ balls, match, loading }) {
                                                     Score: <strong>{ball.score_runs}/{ball.score_wickets}</strong> ({ball.score_overs} ov)
                                                 </span>
 
-                                                {ball.commentarySource === 'ai' && (
-                                                    <span className="feed-tag feed-tag--ai">AI Commentary</span>
+                                                {(ball.commentarySource === 'ai' || ball.commentary_source === 'ai') && (
+                                                    <span className="feed-tag feed-tag--ai">
+                                                        <Sparkles size={11} aria-hidden="true" />
+                                                        <span>AI Commentary</span>
+                                                    </span>
                                                 )}
 
                                                 {ball.extra_type && (
@@ -134,3 +138,5 @@ export default function BallFeed({ balls, match, loading }) {
         </section>
     )
 }
+
+export default memo(BallFeed)

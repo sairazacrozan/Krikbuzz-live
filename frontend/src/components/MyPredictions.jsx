@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { History, Info, RefreshCw, ShieldAlert } from 'lucide-react'
 
 import { getPredictionStatusMeta, toDisplayOverNumber } from '../utils/cricket'
@@ -18,7 +18,7 @@ const INNINGS_FILTERS = [
     { value: '2', label: '2nd Innings' }
 ]
 
-export default function MyPredictions({
+function MyPredictions({
     predictions,
     predictionsCycleId,
     currentMatchCycleId,
@@ -210,3 +210,5 @@ export default function MyPredictions({
         </section>
     )
 }
+
+export default memo(MyPredictions)

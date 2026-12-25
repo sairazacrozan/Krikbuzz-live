@@ -33,6 +33,7 @@ class AskMatchResponse(BaseModel):
     answer: str
     grounded_facts: list[str]
     model: str
+    verification_status: Literal["verified_ai", "deterministic_fallback"] = "verified_ai"
     answered_at: datetime
 
 
