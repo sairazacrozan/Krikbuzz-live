@@ -22,7 +22,7 @@ Live sports applications face three compounding engineering challenges under rea
 3. **Unbounded AI Cost and Hallucinations:** Generating live commentary and answering fan questions with LLMs can quickly exhaust free-tier API quotas or hallucinate fabricated player names and scores unless strictly grounded and budget-governed.
 
 ### The Solution
-**Krikbuzz Live** is a full-stack real-time T20 match centre combining an always-live transactional cricket simulation engine, persistent PostgreSQL sequence-based WebSocket replay, Redis Pub/Sub horizontal scaling, atomic over-prediction settlement, live competitive leaderboards, AI-moderated fan chat, grounded Q&A, and quota-aware AI commentary — wrapped in an editorial **Cricket Heritage** interface.
+**Krikbuzz Live** is a full-stack real-time T20 match centre combining an always-live transactional cricket simulation engine, persistent PostgreSQL sequence-based WebSocket replay, Redis Pub/Sub horizontal scaling, atomic over-prediction settlement, live competitive leaderboards, AI-moderated fan chat, grounded Q&A, and quota-aware AI commentary — wrapped in an editorial **Cricket Heritage** interface. See [ARCHITECTURE.md](ARCHITECTURE.md) for the complete system design, ER schema, and scaling blueprint.
 
 ---
 
@@ -33,6 +33,29 @@ Live sports applications face three compounding engineering challenges under rea
 | **Frontend (Vercel)** | https://krikbuzz-live-topaz-tau.vercel.app |
 | **Backend API (Railway)** | https://krikbuzz-live-api-production-c9566244.up.railway.app |
 | **Swagger / OpenAPI Docs** | https://krikbuzz-live-api-production-c9566244.up.railway.app/docs |
+| **Architecture Blueprint** | [ARCHITECTURE.md](ARCHITECTURE.md) |
+
+### Safe Reviewer Demo Access (Non-Privileged Fan Account)
+No default passwords or privileged administrator credentials are seeded or committed to the repository (`backend/app/seed.py` seeds only the `demo` match). To test every fan-facing feature safely in production:
+1. Open https://krikbuzz-live-topaz-tau.vercel.app/signup (or click **Sign Up** on `/login`).
+2. Create any temporary Fan account (all public signups enforce `role="fan"` server-side; admin controls remain protected with `HTTP 403`).
+3. Verify the **Live Match Centre** (`/`), submit an over prediction under **Predictions**, watch automatic settlement on the **Leaderboard**, test **Fan Chat** moderation & rate limits, and query **Ask the Match**.
+
+---
+
+## 3. Feature Completion Status
+
+| Module | Status | Implementation & Verification Notes |
+|---|---|---|
+| Authentication & Role-Based Access | Complete | Argon2 hashing, JWT Bearer auth, normalized email login, `/login`, `/signup`, `fan`/`admin` RBAC (`401`/`403`) |
+| Always-Live T20 Simulation Engine | Complete | PostgreSQL row-locked `demo` match (`KST` vs `CRY`), ~2s ticks, innings/cycle transitions, distributed leases |
+| WebSocket Hub, Replay & Reconnect | Complete | `/ws?matchId=demo&since=N`, bounded queues, 25s heartbeats, backoff `1s–15s`, zero-loss sequence replay |
+| Over Predictions & Auto-Scoring | Complete | Transactional over-start lock, `10 / 3 / 0` pts scoring, incomplete-over voiding, live leaderboard updates |
+| Fan Chat & AI Moderation | Complete | Redis Lua `5 / 10s` rolling rate limit, Gemini safety moderation (`422` rejection, `201` persistence + WS broadcast) |
+| Ask the Match & Innings Summaries | Complete | Grounded PostgreSQL match context, numeric verification guard, persistent cycle summaries |
+| AI Ball Commentary (Groq GPT-OSS 20B) | Major-Moment Mode | Live on major moments (`8 RPM / 90 RPD` cap) with `validate_ball_commentary(...)`; routine deliveries use instant deterministic `fallback` |
+| Admin Simulation & Stats Controls | Complete (RBAC) | `POST /api/matches/{id}/simulate` and `/api/realtime/stats` enforced via `require_admin` (`403` verified for fans; admin trigger verified in unit/distributed suites) |
+| Cricket Heritage Responsive UI | Complete | Desktop/mobile design, unit/controller suites & Vite build passing; live browser DevTools session requires local Chrome remote debugging |
 
 ---
 
@@ -236,6 +259,8 @@ Krikbuzz-live/
 - Optional: Redis URL (`redis://` or Upstash `rediss://`)
 
 ### 1. Backend Setup
+Reference template: [backend/.env.example](backend/.env.example)
+
 ```powershell
 cd backend
 python -m venv .venv
@@ -250,6 +275,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 ### 2. Frontend Setup
+Reference template: [frontend/.env.example](frontend/.env.example)
+
 Open a second PowerShell terminal:
 ```powershell
 cd frontend
@@ -343,7 +370,28 @@ cd backend
 
 ---
 
-## 14. Author
+## 14. Known Limitations & Hosting Sustainability
+
+- **Free-Tier AI Daily Quotas:** The 2s cricket simulator generates ~`43,200` deliveries/day, whereas free quotas provide `10 RPM / 100 RPD` on Groq (`openai/gpt-oss-20b`) and ~`500 RPD` on Gemini (`gemini-3.5-flash-lite`). Under `COMMENTARY_MODE=major_moments` (`8 RPM / 90 RPD` enforced via Redis), live Groq commentary covers showcase/evaluation windows (~32–40 minutes of peak action per 24h) before automatically dropping to deterministic factual commentary (`commentary_source="fallback"`). Continuous 24/7 per-ball LLM inference requires a paid API tier.
+- **Local SLM Infeasibility on Free Containers:** Running quantized local ONNX/CPU models (`135M–1.1B`) alongside FastAPI, SQLAlchemy, and 50 WebSocket tasks risks `OOMKilled` (`500 MB RAM` Railway Free ceiling) or CPU starvation of the 2s simulator loop; therefore no heavy ML runtimes are bundled.
+- **Validator Semantic Boundaries:** `validate_ball_commentary(...)` and `_verify_numeric_grounding(...)` catch mismatched scores, overs, run-needed counts, invented fielders/roster players, and premature innings/match endings, but heuristic/regex guards cannot eliminate 100% of arbitrary paraphrased LLM prose inaccuracies.
+- **Hosting Sustainability & Single-Replica Production:** Railway Free services sleep after outbound inactivity, so continuous 24/7 demo simulation relies on Railway Trial/Hobby always-on uptime. Multi-instance Pub/Sub was verified across two local Uvicorn servers against live Upstash Redis, while Railway currently serves one active replica under `DB_POOL_SIZE=8` / `DB_MAX_OVERFLOW=12`.
+
+---
+
+## 15. AI Usage Log
+
+Honest log of AI tooling used during development and runtime execution:
+
+| Tool / Model | Role | How Used | Verification & Human Oversight |
+|---|---|---|---|
+| **Google Antigravity (Gemini Coding Agent)** | Development Assistance | Assisted with FastAPI/React scaffolding, SQLAlchemy/Alembic model authoring, Cricket Heritage UI styling, WebSocket benchmark & reliability scripts, root-cause diagnosis (Cloudflare `User-Agent` 403, GPT-OSS completion budget, commentary hallucinations `seq 26283`/`26290`), and writing [README.md](README.md) / [ARCHITECTURE.md](ARCHITECTURE.md). | All code reviewed, migrated manually against Neon/Upstash, and verified through 85 backend tests, 22 frontend tests, `oxlint`, Vite build, and 3x 50-client Railway benchmarks by the author. |
+| **Groq (`openai/gpt-oss-20b`)** | Runtime AI (Commentary) | Asynchronous single-sentence major-moment ball commentary (`8 RPM / 90 RPD` cap), strictly validated against committed delivery snapshots. | Verified live HTTP `200` responses, JSON structure, rate-limit headers, and fallback validation rejection tests. |
+| **Google Gemini (`gemini-3.5-flash-lite`)** | Runtime AI (Moderation, Q&A, Summaries) | Real-time fan chat toxicity/prompt-injection moderation, grounded *Ask the Match* responses, and persistent innings summaries. | Verified live `201` allow / `422` abusive rejection, verified AI Q&A grounding, and DB-backed innings summary persistence. |
+
+---
+
+## 16. Author
 
 **Saira Zac Rozan**  
 B.Tech Student | Developer | AI/ML Enthusiast
