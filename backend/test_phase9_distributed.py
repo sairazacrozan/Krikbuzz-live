@@ -583,9 +583,10 @@ class Phase9DistributedUnitsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(b1.commentary_source, "pending")
 
                 # Enqueue same delivery on both coordinators -> only ONE calls Gemini!
-                c_a.enqueue_delivery(res)
-                c_b.enqueue_delivery(res)
-                await asyncio.sleep(0.35)
+                with patch("app.services.commentary_worker.settings.AI_BALL_COMMENTARY_ENABLED", True):
+                    c_a.enqueue_delivery(res)
+                    c_b.enqueue_delivery(res)
+                    await asyncio.sleep(0.35)
                 self.assertEqual(gemini_calls, 1)
                 self.assertEqual(c_a.skipped_locked_jobs + c_b.skipped_locked_jobs, 1)
             finally:

@@ -16,6 +16,7 @@ import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import http.client
 import json
 import math
@@ -169,6 +170,70 @@ def _http_json(
         conn.close()
 
 
+def _estimate_clock_offset(http_url: str, max_probes: int = 28) -> dict[str, Any]:
+    """Estimate (local_utc - server_utc) via HTTP Date boundary transition probes."""
+    parsed = urlparse(http_url)
+    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    conn = conn_cls(parsed.hostname, port, timeout=10.0)
+    prev_sec: datetime | None = None
+    transitions: list[tuple[float, float]] = []
+    fallback_offsets_ms: list[float] = []
+    rtts_ms: list[float] = []
+
+    try:
+        for _ in range(max_probes):
+            t0 = datetime.now(timezone.utc)
+            m0 = time.perf_counter()
+            conn.request("GET", "/api/health")
+            resp = conn.getresponse()
+            resp.read()
+            m1 = time.perf_counter()
+            t1 = datetime.now(timezone.utc)
+            rtt_ms = (m1 - m0) * 1000.0
+            rtts_ms.append(rtt_ms)
+            date_hdr = resp.headers.get("Date")
+            if date_hdr:
+                srv_sec = parsedate_to_datetime(date_hdr)
+                t_mid = t0 + (t1 - t0) / 2
+                fallback_offsets_ms.append((t_mid - srv_sec).total_seconds() * 1000.0 - 500.0)
+                if prev_sec is not None and srv_sec > prev_sec:
+                    # Server clock crossed an exact integer second boundary during [t0, t1]
+                    transitions.append(((t_mid - srv_sec).total_seconds() * 1000.0, rtt_ms))
+                    if len(transitions) >= 2:
+                        break
+                prev_sec = srv_sec
+            time.sleep(0.06)
+    except Exception as exc:
+        return {"available": False, "reason": str(exc), "clock_offset_ms": 0.0, "uncertainty_ms": None}
+    finally:
+        conn.close()
+
+    if transitions:
+        avg_offset = statistics.fmean(val for val, _ in transitions)
+        max_half_rtt = max(rtt for _, rtt in transitions) / 2.0
+        return {
+            "available": True,
+            "method": "http_date_second_boundary",
+            "transitions_observed": len(transitions),
+            "clock_offset_ms": round(avg_offset, 2),
+            "uncertainty_ms": round(max_half_rtt + 60.0, 2),
+            "min_http_rtt_ms": round(min(rtts_ms), 2) if rtts_ms else None,
+        }
+
+    if fallback_offsets_ms:
+        return {
+            "available": True,
+            "method": "http_date_midpoint_coarse",
+            "transitions_observed": 0,
+            "clock_offset_ms": round(statistics.median(fallback_offsets_ms), 2),
+            "uncertainty_ms": round(500.0 + (min(rtts_ms) / 2.0 if rtts_ms else 200.0), 2),
+            "min_http_rtt_ms": round(min(rtts_ms), 2) if rtts_ms else None,
+        }
+
+    return {"available": False, "reason": "No Date header returned", "clock_offset_ms": 0.0, "uncertainty_ms": None}
+
+
 @dataclass
 class ClientRecorder:
     client_id: int
@@ -176,13 +241,19 @@ class ClientRecorder:
     ws: Any | None = None
     connected: bool = False
     connect_error: str | None = None
+    close_code: int | None = None
+    close_reason: str | None = None
+    connect_duration_ms: float | None = None
+    connected_at_mono: float = 0.0
     seqs: list[int] = field(default_factory=list)
     seen_seqs: set[int] = field(default_factory=set)
     duplicate_count: int = 0
     out_of_order_count: int = 0
     commit_latencies_ms: list[float] = field(default_factory=list)
+    raw_commit_latencies_ms: list[float] = field(default_factory=list)
     commit_times_by_seq: dict[int, datetime] = field(default_factory=dict)
     recv_times_by_seq: dict[int, float] = field(default_factory=dict)
+    clock_offset_ms: float = 0.0
     task: asyncio.Task[None] | None = None
 
     @property
@@ -227,10 +298,16 @@ class ClientRecorder:
                 if isinstance(committed_raw, str):
                     committed_dt = datetime.fromisoformat(committed_raw.replace("Z", "+00:00"))
                     self.commit_times_by_seq[seq] = committed_dt
-                    latency_ms = (recv_utc - committed_dt).total_seconds() * 1000.0
-                    self.commit_latencies_ms.append(max(0.0, latency_ms))
-        except websockets.exceptions.ConnectionClosed:
-            pass
+                    raw_ms = (recv_utc - committed_dt).total_seconds() * 1000.0
+                    self.raw_commit_latencies_ms.append(raw_ms)
+                    adjusted_ms = raw_ms - self.clock_offset_ms
+                    self.commit_latencies_ms.append(max(0.0, adjusted_ms))
+        except websockets.exceptions.ConnectionClosed as exc:
+            self.close_code = getattr(exc, "code", None)
+            self.close_reason = getattr(exc, "reason", None)
+            if self.ws is not None and self.close_code is None:
+                self.close_code = getattr(self.ws, "close_code", None)
+                self.close_reason = getattr(self.ws, "close_reason", None)
         except asyncio.CancelledError:
             raise
 
@@ -254,16 +331,23 @@ async def _connect_client(
     match_id: str,
     since_seq: int,
     connect_timeout: float,
+    clock_offset_ms: float = 0.0,
 ) -> ClientRecorder:
-    rec = ClientRecorder(client_id=client_id, since_seq=since_seq)
+    rec = ClientRecorder(client_id=client_id, since_seq=since_seq, clock_offset_ms=clock_offset_ms)
     rec.ws_base = ws_base
     uri = f"{ws_base}/ws?matchId={match_id}&since={since_seq}"
+    t0 = time.perf_counter()
     try:
-        rec.ws = await asyncio.wait_for(websockets.connect(uri), timeout=connect_timeout)
+        rec.ws = await asyncio.wait_for(
+            websockets.connect(uri, open_timeout=connect_timeout),
+            timeout=connect_timeout,
+        )
         rec.connected = True
+        rec.connected_at_mono = time.monotonic()
+        rec.connect_duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         rec.task = asyncio.create_task(rec.run_reader(), name=f"ws-load-client-{client_id}")
     except Exception as exc:
-        rec.connect_error = str(exc)
+        rec.connect_error = f"{type(exc).__name__}: {exc}"
     return rec
 
 
@@ -398,6 +482,8 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
             raise RuntimeError(f"Match '{match_id}' not found on {http_url}")
 
         baseline_seq = int(target["latest_seq"])
+        clock_sync = await asyncio.to_thread(_estimate_clock_offset, http_url)
+        clock_offset_ms = float(clock_sync.get("clock_offset_ms") or 0.0)
         server_stats_before = await asyncio.to_thread(_read_server_stats, http_url, admin_token)
         if server_stats_before.get("server_pid"):
             backend_pid = int(server_stats_before["server_pid"])
@@ -415,6 +501,7 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
                     match_id,
                     baseline_seq,
                     args.connect_timeout,
+                    clock_offset_ms=clock_offset_ms,
                 )
                 for i in range(args.clients)
             ]
@@ -446,6 +533,7 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
 
         expected_set = set(phase1_expected_seqs)
         all_commit_latencies: list[float] = []
+        all_raw_latencies: list[float] = []
         total_dups = 0
         total_ooo = 0
         total_missing = 0
@@ -460,10 +548,18 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
             total_dups += c.duplicate_count
             total_ooo += c.out_of_order_count
             all_commit_latencies.extend(c.commit_latencies_ms)
+            all_raw_latencies.extend(c.raw_commit_latencies_ms)
             missing_for_client = expected_set - c.seen_seqs
             total_missing += len(missing_for_client)
             if not expected_set.issubset(c.seen_seqs):
                 identical_sequences = False
+
+        # Clock-skew-free spread across connected clients for each seq
+        spreads_ms: list[float] = []
+        for sq in phase1_expected_seqs:
+            ts = [c.recv_times_by_seq[sq] for c in clients if c.connected and sq in c.recv_times_by_seq]
+            if len(ts) >= 2:
+                spreads_ms.append((max(ts) - min(ts)) * 1000.0)
 
         # Compute inter-delivery intervals from committed_at timestamps on client 0
         intervals_ms: list[float] = []
@@ -485,9 +581,10 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
         # =====================================================================
         # Phase 2: Reconnection stress test (disconnect 10 clients, wait >=10 balls, reconnect)
         # =====================================================================
-        reconnect_count = min(args.reconnect_clients, len(clients))
-        reconnecting_subset = clients[:reconnect_count]
-        staying_subset = clients[reconnect_count:]
+        connected_phase1 = [c for c in clients if c.connected]
+        reconnect_count = min(args.reconnect_clients, len(connected_phase1))
+        reconnecting_subset = connected_phase1[:reconnect_count]
+        staying_subset = connected_phase1[reconnect_count:]
 
         reconnect_cursors: dict[int, int] = {}
         for c in reconnecting_subset:
@@ -511,6 +608,7 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
                     match_id,
                     reconnect_cursors[c.client_id],
                     args.connect_timeout,
+                    clock_offset_ms=clock_offset_ms,
                 )
                 for c in reconnecting_subset
             ]
@@ -645,6 +743,13 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
                 "total_connected_clients": args.clients,
                 "successful_connections": successful_connections,
                 "failed_connections": failed_connections,
+                "failed_connection_errors": [c.connect_error for c in clients if not c.connected][:10],
+                "early_close_reasons": [
+                    {"client_id": c.client_id, "code": c.close_code, "reason": c.close_reason, "seen": len(c.seen_seqs)}
+                    for c in clients
+                    if c.connected and (c.close_code is not None or not expected_set.issubset(c.seen_seqs))
+                ][:15],
+                "max_connect_handshake_ms": max((c.connect_duration_ms for c in clients if c.connect_duration_ms is not None), default=None),
                 "deliveries_generated": len(phase1_expected_seqs),
                 "expected_messages_received": expected_total_msgs,
                 "actual_messages_received": actual_msgs,
@@ -653,12 +758,22 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
                 "duplicate_count": total_dups,
                 "missing_delivery_count": total_missing,
                 "out_of_order_delivery_count": total_ooo,
+                "clock_synchronization": clock_sync,
                 "commit_to_receive_latency": latency_summary,
+                "raw_unadjusted_latency_ms": _summarize_latencies(all_raw_latencies),
+                "per_delivery_50_client_spread_ms": _summarize_latencies(spreads_ms),
                 "inter_delivery_interval_ms": _summarize_latencies(intervals_ms),
             },
             "reconnection_test": {
                 "disconnected_clients": reconnect_count,
                 "remaining_live_clients": len(staying_subset),
+                "remaining_live_clients_uninterrupted": all(
+                    c.connected
+                    and c.duplicate_count == 0
+                    and c.out_of_order_count == 0
+                    and set(range(baseline_seq + 1, live_after_reconnect_target + 1)).issubset(c.seen_seqs)
+                    for c in staying_subset
+                ),
                 "reconnected_ok": reconnect_ok,
                 "reconnection_success_rate": reconnection_success_rate,
                 "replayed_and_live_counts_per_client": replayed_counts,

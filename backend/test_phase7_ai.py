@@ -324,7 +324,9 @@ class Phase7AiApiAndCoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         port = _find_free_port()
         redis_patch = patch("app.main.settings.REDIS_ENABLED", False)
+        ai_ball_patch = patch("app.services.commentary_worker.settings.AI_BALL_COMMENTARY_ENABLED", True)
         redis_patch.start()
+        ai_ball_patch.start()
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
         server = uvicorn.Server(config)
         server_task = asyncio.create_task(server.serve())
@@ -390,6 +392,7 @@ class Phase7AiApiAndCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             except TimeoutError:
                 server_task.cancel()
             self.sim_patch.stop()
+            ai_ball_patch.stop()
             redis_patch.stop()
             event_publisher._last_published_seq.clear()
             event_publisher._pending.clear()
