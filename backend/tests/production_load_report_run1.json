@@ -1,0 +1,137 @@
+{
+  "timestamp_utc": "2026-12-26T10:07:17.687241+00:00",
+  "config": {
+    "url": "https://krikbuzz-live-api-production-c9566244.up.railway.app",
+    "urls": [
+      "https://krikbuzz-live-api-production-c9566244.up.railway.app"
+    ],
+    "ws_base": "wss://krikbuzz-live-api-production-c9566244.up.railway.app",
+    "ws_bases": [
+      "wss://krikbuzz-live-api-production-c9566244.up.railway.app"
+    ],
+    "match_id": "demo",
+    "isolated_server": false,
+    "clients": 50,
+    "expected_deliveries": 20,
+    "reconnect_clients": 10,
+    "reconnect_deliveries": 10
+  },
+  "load_test": {
+    "total_connected_clients": 50,
+    "successful_connections": 50,
+    "failed_connections": 0,
+    "failed_connection_errors": [],
+    "early_close_reasons": [],
+    "max_connect_handshake_ms": 3010.55,
+    "deliveries_generated": 20,
+    "expected_messages_received": 1000,
+    "actual_messages_received": 1000,
+    "delivery_success_percentage": 100.0,
+    "identical_sequences_across_clients": true,
+    "duplicate_count": 0,
+    "missing_delivery_count": 0,
+    "out_of_order_delivery_count": 0,
+    "clock_synchronization": {
+      "available": true,
+      "method": "http_date_second_boundary",
+      "transitions_observed": 2,
+      "clock_offset_ms": -2385.26,
+      "uncertainty_ms": 183.55,
+      "min_http_rtt_ms": 237.19
+    },
+    "commit_to_receive_latency": {
+      "count": 790,
+      "min_ms": 139.15,
+      "avg_ms": 165.05,
+      "median_ms": 164.417,
+      "p95_ms": 186.948,
+      "p99_ms": 190.803,
+      "max_ms": 321.157,
+      "exceeding_1000ms": 0
+    },
+    "raw_unadjusted_latency_ms": {
+      "count": 790,
+      "min_ms": -2246.11,
+      "avg_ms": -2220.21,
+      "median_ms": -2220.843,
+      "p95_ms": -2198.312,
+      "p99_ms": -2194.457,
+      "max_ms": -2064.103,
+      "exceeding_1000ms": 0
+    },
+    "per_delivery_50_client_spread_ms": {
+      "count": 20,
+      "min_ms": 5.264,
+      "avg_ms": 1943.183,
+      "median_ms": 41.468,
+      "p95_ms": 8870.605,
+      "p99_ms": 8870.61,
+      "max_ms": 8870.611,
+      "exceeding_1000ms": 6
+    },
+    "inter_delivery_interval_ms": {
+      "count": 14,
+      "min_ms": 1640.957,
+      "avg_ms": 1998.429,
+      "median_ms": 1997.645,
+      "p95_ms": 2319.188,
+      "p99_ms": 2321.574,
+      "max_ms": 2322.17,
+      "exceeding_1000ms": 14
+    }
+  },
+  "reconnection_test": {
+    "disconnected_clients": 10,
+    "remaining_live_clients": 40,
+    "remaining_live_clients_uninterrupted": true,
+    "reconnected_ok": 10,
+    "reconnection_success_rate": 100.0,
+    "replayed_and_live_counts_per_client": [
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      11,
+      11
+    ],
+    "duplicate_count": 0,
+    "missing_delivery_count": 0,
+    "out_of_order_delivery_count": 0
+  },
+  "concurrent_simulation_test": {
+    "skipped": true,
+    "reason": "No admin token"
+  },
+  "resources": {
+    "backend_cpu_percent_during_load": "not_measured (PID unavailable)",
+    "process_before": {
+      "available": false,
+      "reason": "Backend PID unavailable or non-Windows host"
+    },
+    "process_peak_load": {
+      "available": false,
+      "reason": "Backend PID unavailable or non-Windows host"
+    },
+    "process_after_disconnect": {
+      "available": false,
+      "reason": "Backend PID unavailable or non-Windows host"
+    },
+    "server_stats_before": {
+      "available": false,
+      "reason": "No admin token provided"
+    },
+    "server_stats_peak_load": {
+      "available": false,
+      "reason": "No admin token provided"
+    },
+    "server_stats_after_disconnect": {
+      "available": false,
+      "reason": "No admin token provided"
+    },
+    "pg_stat_activity_connections": "not_measured (external server)"
+  }
+}
