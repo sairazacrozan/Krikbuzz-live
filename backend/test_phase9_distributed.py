@@ -670,6 +670,8 @@ class TwoInstanceProcessTests(unittest.IsolatedAsyncioTestCase):
             )
             url_a = f"http://127.0.0.1:{port_a}"
             for _ in range(50):
+                if proc_a.poll() is not None:
+                    raise RuntimeError(f"Instance A exited prematurely with code {proc_a.returncode}")
                 try:
                     st, _, _ = _http_json(url_a, "GET", "/api/realtime/health", timeout=1.5)
                     if st == 200:
@@ -686,6 +688,8 @@ class TwoInstanceProcessTests(unittest.IsolatedAsyncioTestCase):
             )
             url_b = f"http://127.0.0.1:{port_b}"
             for _ in range(50):
+                if proc_b.poll() is not None:
+                    raise RuntimeError(f"Instance B exited prematurely with code {proc_b.returncode}")
                 try:
                     st, _, _ = _http_json(url_b, "GET", "/api/realtime/health", timeout=1.5)
                     if st == 200:

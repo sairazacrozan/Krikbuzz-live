@@ -375,11 +375,15 @@ class AICommentaryCoordinator:
         client = self.client_factory()
 
         if ball_lock_ok:
-            commentary, source = await asyncio.to_thread(
-                generate_ball_commentary,
-                job.ball_snapshot,
-                client,
-            )
+            if not settings.AI_BALL_COMMENTARY_ENABLED:
+                commentary = generate_factual_ball_commentary(job.ball_snapshot)
+                source = "fallback"
+            else:
+                commentary, source = await asyncio.to_thread(
+                    generate_ball_commentary,
+                    job.ball_snapshot,
+                    client,
+                )
             updated = True
             try:
                 updated = await asyncio.to_thread(
@@ -420,12 +424,13 @@ class AICommentaryCoordinator:
                 self.skipped_locked_jobs += 1
                 return
             try:
+                effective_client = client if settings.AI_INNINGS_SUMMARY_ENABLED else None
                 summary_text, summary_src, context = await asyncio.to_thread(
                     self._build_and_summarize_innings_sync,
                     job.match_id,
                     cycle_id,
                     innings,
-                    client,
+                    effective_client,
                 )
                 self.cache_summary(
                     job.match_id,

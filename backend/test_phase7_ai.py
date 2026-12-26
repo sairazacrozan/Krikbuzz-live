@@ -74,10 +74,33 @@ class Phase7QuotaAndFallbackUnitTests(unittest.TestCase):
         self.assertFalse(quota.try_enter(high_priority=False))
         # High priority still proceeds!
         self.assertTrue(quota.try_enter(high_priority=True))
-        quota.exit(high_priority=True, rate_limited=True)
-        # Cooldown blocks background calls cleanly
+        quota.exit(high_priority=True, rate_limited=True, daily_quota_exhausted=True)
+        # Cooldown blocks background calls cleanly and uses longer daily cooldown when RPD hit
         self.assertTrue(quota.in_cooldown())
         self.assertFalse(quota.try_enter(high_priority=False))
+        self.assertGreater(quota.snapshot()["cooldown_remaining_s"], 20.0)
+
+    def test_production_config_warnings_and_daily_commentary_toggle(self):
+        from app.config import Settings
+
+        weak_cfg = Settings(
+            DATABASE_URL="sqlite:///./x.db",
+            JWT_SECRET_KEY="short",
+            FRONTEND_URL="http://localhost:5173",
+            DEBUG=False,
+        )
+        warns = weak_cfg.check_production_warnings()
+        self.assertEqual(len(warns), 2)
+
+        strong_cfg = Settings(
+            DATABASE_URL="postgresql+psycopg://u:p@h/db",
+            JWT_SECRET_KEY="a-very-long-production-jwt-secret-key-over-32-chars",
+            FRONTEND_URL="https://krikbuzz-live.vercel.app",
+            DEBUG=False,
+            AI_BALL_COMMENTARY_ENABLED=False,
+        )
+        self.assertEqual(strong_cfg.check_production_warnings(), [])
+        self.assertFalse(strong_cfg.AI_BALL_COMMENTARY_ENABLED)
 
     def test_commentary_falls_back_factually_on_quota_or_unavailable(self):
         quota = SharedGeminiQuotaCoordinator(max_concurrent=1, background_rpm_limit=1, cooldown_seconds=10.0)

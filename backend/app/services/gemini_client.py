@@ -105,10 +105,12 @@ class SharedGeminiQuotaCoordinator:
         max_concurrent: int = 4,
         background_rpm_limit: int = 12,
         cooldown_seconds: float = 20.0,
+        daily_cooldown_seconds: float = 300.0,
     ) -> None:
         self.max_concurrent = max(1, int(max_concurrent))
         self.background_rpm_limit = max(1, int(background_rpm_limit))
         self.cooldown_seconds = max(2.0, float(cooldown_seconds))
+        self.daily_cooldown_seconds = max(self.cooldown_seconds, float(daily_cooldown_seconds))
 
         self._semaphore = threading.Semaphore(self.max_concurrent)
         self._lock = threading.Lock()
@@ -149,12 +151,19 @@ class SharedGeminiQuotaCoordinator:
             return False
         return True
 
-    def exit(self, *, high_priority: bool, rate_limited: bool = False) -> None:
+    def exit(
+        self,
+        *,
+        high_priority: bool,
+        rate_limited: bool = False,
+        daily_quota_exhausted: bool = False,
+    ) -> None:
         if rate_limited:
+            backoff = self.daily_cooldown_seconds if daily_quota_exhausted else self.cooldown_seconds
             with self._lock:
                 self._cooldown_until = max(
                     self._cooldown_until,
-                    time.monotonic() + self.cooldown_seconds,
+                    time.monotonic() + backoff,
                 )
         if high_priority:
             with self._lock:
@@ -225,11 +234,13 @@ class RedisDistributedQuotaCoordinator(SharedGeminiQuotaCoordinator):
         max_concurrent: int = 4,
         background_rpm_limit: int = 12,
         cooldown_seconds: float = 20.0,
+        daily_cooldown_seconds: float = 300.0,
     ) -> None:
         super().__init__(
             max_concurrent=max_concurrent,
             background_rpm_limit=background_rpm_limit,
             cooldown_seconds=cooldown_seconds,
+            daily_cooldown_seconds=daily_cooldown_seconds,
         )
         self.redis_client = redis_client
         self.key_prefix = (key_prefix or "krikbuzz").strip().rstrip(":")
@@ -291,16 +302,27 @@ class RedisDistributedQuotaCoordinator(SharedGeminiQuotaCoordinator):
         except (RedisError, OSError, TimeoutError, TypeError, ValueError):
             pass
 
-    def exit(self, *, high_priority: bool, rate_limited: bool = False) -> None:
+    def exit(
+        self,
+        *,
+        high_priority: bool,
+        rate_limited: bool = False,
+        daily_quota_exhausted: bool = False,
+    ) -> None:
         if rate_limited:
+            backoff = self.daily_cooldown_seconds if daily_quota_exhausted else self.cooldown_seconds
             try:
-                ttl_secs = max(2, int(round(self.cooldown_seconds)))
+                ttl_secs = max(2, int(round(backoff)))
                 self.redis_client.set(self._cooldown_key, "1", ex=ttl_secs)
             except (RedisError, OSError, TimeoutError):
                 pass
         if high_priority:
             self._decrement_hp_best_effort()
-        super().exit(high_priority=high_priority, rate_limited=rate_limited)
+        super().exit(
+            high_priority=high_priority,
+            rate_limited=rate_limited,
+            daily_quota_exhausted=daily_quota_exhausted,
+        )
 
     def in_cooldown(self) -> bool:
         if super().in_cooldown():
@@ -360,6 +382,7 @@ class GeminiClient:
             )
 
         hit_rate_limit = False
+        daily_quota_hit = False
         try:
             payload = json.dumps(
                 {
@@ -415,10 +438,14 @@ class GeminiClient:
                         )
                     elif exc.code == 429:
                         hit_rate_limit = True
+                        lowered_detail = safe_msg.lower()
+                        if "per day" in lowered_detail or "free_tier" in lowered_detail:
+                            daily_quota_hit = True
                         logger.warning(
-                            "Gemini quota/rate-limit hit code=429 status=%s model=%s",
+                            "Gemini quota/rate-limit hit code=429 status=%s model=%s daily=%s",
                             api_status,
                             self.model,
+                            daily_quota_hit,
                         )
                         raise GeminiUnavailableError(
                             "AI service quota temporarily reached. Please try again.",
@@ -494,7 +521,11 @@ class GeminiClient:
                 "AI service returned an invalid response. Please try again."
             )
         finally:
-            self.quota.exit(high_priority=high_priority, rate_limited=hit_rate_limit)
+            self.quota.exit(
+                high_priority=high_priority,
+                rate_limited=hit_rate_limit,
+                daily_quota_exhausted=daily_quota_hit,
+            )
 
 
 def build_gemini_client(

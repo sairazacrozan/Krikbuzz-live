@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: krikbuzz-live-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: starter
+    healthCheckPath: /api/health
+    preDeployCommand: alembic upgrade head
+    dockerCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    envVars:
+      - key: DEBUG
+        value: "false"
+      - key: FRONTEND_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: REDIS_ENABLED
+        value: "true"
+      - key: REDIS_URL
+        sync: false
+      - key: REDIS_CHANNEL_PREFIX
+        value: krikbuzz
+      - key: REDIS_TLS_CERT_REQS
+        value: required
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: SIMULATOR_MATCH_ID
+        value: demo
+      - key: SIMULATOR_INTERVAL_SECONDS
+        value: "2.0"
+      - key: MODERATION_PROVIDER
+        value: gemini
+      - key: MODERATION_MODEL
+        value: gemini-3.5-flash-lite
+      - key: MODERATION_API_KEY
+        sync: false
+      - key: AI_BALL_COMMENTARY_ENABLED
+        value: "false"
+      - key: AI_INNINGS_SUMMARY_ENABLED
+        value: "true"

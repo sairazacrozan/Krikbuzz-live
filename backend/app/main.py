@@ -34,6 +34,21 @@ from app.simulation.worker import DemoMatchSimulator
 logger = logging.getLogger(__name__)
 
 
+def _configure_logging() -> None:
+    level = logging.DEBUG if settings.DEBUG else logging.INFO
+    root_logger = logging.getLogger()
+    if not root_logger.handlers:
+        logging.basicConfig(
+            level=level,
+            format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        )
+    else:
+        root_logger.setLevel(level)
+
+
+_configure_logging()
+
+
 def _seed_demo_sync() -> None:
     with SessionLocal() as db:
         seed_demo_match(db)
@@ -79,6 +94,9 @@ commentary_coordinator = AICommentaryCoordinator(
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     """Manage demo match seeding, simulator, Redis/in-memory realtime hub, and AI workers."""
+    for warning in settings.check_production_warnings():
+        logger.warning("Configuration advisory: %s", warning)
+
     redis_url = settings.validate_redis_configuration()
     redis_sync_client = None
     active_publisher = event_publisher
@@ -147,6 +165,7 @@ async def lifespan(application: FastAPI):
                 redis_sync_client,
                 key_prefix=settings.REDIS_CHANNEL_PREFIX,
                 background_rpm_limit=settings.GEMINI_DISTRIBUTED_BACKGROUND_RPM,
+                daily_cooldown_seconds=settings.AI_DAILY_QUOTA_COOLDOWN_SECONDS,
             )
         )
         active_coordinator = AICommentaryCoordinator(

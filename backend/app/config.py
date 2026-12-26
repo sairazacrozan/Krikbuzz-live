@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     ASK_RATE_LIMIT_WINDOW_SECONDS: float = 30.0
     GEMINI_DISTRIBUTED_BACKGROUND_RPM: int = 12
     REDIS_COMMENTARY_LOCK_TTL_SECONDS: int = 20
+    AI_BALL_COMMENTARY_ENABLED: bool = True
+    AI_INNINGS_SUMMARY_ENABLED: bool = True
+    AI_DAILY_QUOTA_COOLDOWN_SECONDS: float = 300.0
 
     REDIS_ENABLED: bool = False
     REDIS_URL: str | None = None
@@ -68,6 +71,15 @@ class Settings(BaseSettings):
                 "REDIS_URL must use the redis:// or rediss:// protocol."
             )
         return url
+
+    def check_production_warnings(self) -> list[str]:
+        """Return non-sensitive operational warnings for production startup logs."""
+        warnings: list[str] = []
+        if "replace_with" in self.JWT_SECRET_KEY.lower() or len(self.JWT_SECRET_KEY.strip()) < 32:
+            warnings.append("JWT_SECRET_KEY appears shorter than 32 characters or uses a placeholder value.")
+        if not self.DEBUG and any("localhost" in o or "127.0.0.1" in o for o in self.allowed_origins):
+            warnings.append("FRONTEND_URL contains a loopback origin; set your production Vercel URL before launch.")
+        return warnings
 
     @property
     def allowed_origins(self) -> list[str]:
