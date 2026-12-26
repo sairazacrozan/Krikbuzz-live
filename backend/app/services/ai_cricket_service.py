@@ -16,7 +16,11 @@ from app.services.gemini_client import (
     GeminiUnavailableError,
 )
 from app.services.prediction_service import MatchNotFoundError
+from app.simulation.rosters import TEAM_ROSTERS
 from app.simulation.rules import (
+    BALLS_PER_OVER,
+    MAX_LEGAL_BALLS,
+    MAX_WICKETS,
     calculate_current_run_rate,
     calculate_required_run_rate,
     format_overs,
@@ -25,8 +29,10 @@ from app.simulation.rules import (
 logger = logging.getLogger(__name__)
 
 _COMMENTARY_SYSTEM_PROMPT = (
-    'Live T20 commentator. Use ONLY JSON in <d>. Never invent stats or events. '
-    'Output 1-2 crisp sentences (<=180 chars) as JSON {"commentary":"..."}.'
+    'Live T20 commentator. Use ONLY verified fields in <d>. '
+    'Never invent fielder/catcher names (no fielder exists), extra players, or dismissal details. '
+    'Never claim an innings or match ended unless inn_end=true or match_end=true. '
+    'Output 1 crisp sentence (<=180 chars) as JSON {"commentary":"..."}.'
 )
 
 _SUMMARY_SYSTEM_PROMPT = """You are a cricket match analyst for Krikbuzz Live.
@@ -53,6 +59,27 @@ GROUNDING RULES:
 
 def snapshot_ball_for_commentary(ball: Ball, match: Match) -> dict:
     """Create a thread-safe plain dict snapshot of a committed delivery."""
+    same_cycle = match.match_cycle_id == ball.match_cycle_id
+    batting_team = None
+    bowling_team = None
+    if same_cycle:
+        if match.current_innings == ball.innings:
+            batting_team = match.batting_team
+            bowling_team = match.bowling_team
+        elif ball.innings == 1 and match.current_innings == 2:
+            # Match transitioned immediately after innings 1 closed
+            batting_team = match.bowling_team
+            bowling_team = match.batting_team
+
+    match_result = match.result if (same_cycle and ball.innings == 2) else None
+    innings_ended = bool(
+        ball.score_wickets >= MAX_WICKETS
+        or ball.score_legal_balls >= MAX_LEGAL_BALLS
+        or (same_cycle and ball.innings == 1 and match.current_innings == 2)
+        or (match_result is not None)
+    )
+    match_ended = bool(match_result is not None)
+
     return {
         "match_id": ball.match_id,
         "seq": ball.seq,
@@ -61,8 +88,8 @@ def snapshot_ball_for_commentary(ball: Ball, match: Match) -> dict:
         "delivery_notation": f"{ball.over_number}.{ball.ball_in_over}",
         "batter": ball.batter,
         "bowler": ball.bowler,
-        "batting_team": match.batting_team if match.match_cycle_id == ball.match_cycle_id else None,
-        "bowling_team": match.bowling_team if match.match_cycle_id == ball.match_cycle_id else None,
+        "batting_team": batting_team,
+        "bowling_team": bowling_team,
         "runs_off_bat": ball.runs_off_bat,
         "extra_runs": ball.extra_runs,
         "extra_type": ball.extra_type.value if ball.extra_type is not None else None,
@@ -74,8 +101,10 @@ def snapshot_ball_for_commentary(ball: Ball, match: Match) -> dict:
         "score_runs": ball.score_runs,
         "score_wickets": ball.score_wickets,
         "score_overs": format_overs(ball.score_legal_balls),
-        "target_score": match.target_score if ball.innings == 2 else None,
-        "match_result": match.result,
+        "target_score": match.target_score if (same_cycle and ball.innings == 2) else None,
+        "innings_ended": innings_ended,
+        "match_ended": match_ended,
+        "match_result": match_result,
     }
 
 
@@ -180,14 +209,160 @@ def compact_ball_facts_for_prompt(snap: dict) -> dict:
             compact["out"] = snap["dismissed_player"]
     if snap.get("target_score") is not None:
         compact["target"] = snap["target_score"]
+    compact["inn_end"] = bool(snap.get("innings_ended") or snap.get("match_result"))
+    compact["match_end"] = bool(snap.get("match_ended") or snap.get("match_result"))
+    if snap.get("match_result"):
+        compact["result"] = snap["match_result"]
     return compact
+
+
+_ALL_KNOWN_PLAYERS: frozenset[str] = frozenset(
+    name for roster in TEAM_ROSTERS.values() for name in (*roster.batters, *roster.bowlers)
+)
+_TEAM_NAME_PAIRS: frozenset[str] = frozenset(
+    {"krikbuzz strikers", "coastal royals", "krikbuzz live"}
+)
+_INNINGS_END_PATTERNS = (
+    r"\b(?:end(?:s|ed|ing)?|conclud(?:e|es|ed|ing)|wrap(?:s|ped|ping)?\s+up|finish(?:es|ed|ing)|clos(?:e|es|ed|ing))\s+(?:the\s+|an\s+|their\s+|this\s+|first\s+|second\s+|[a-z]{2,20}'s\s+)?innings\b",
+    r"\binnings\s+(?:is\s+over|ends|ended|concludes|closes|wrapped\s+up|complete|completed)\b",
+    r"\binnings[\s-]+ending\b",
+    r"\ball\s+out\b",
+)
+_MATCH_END_PATTERNS = (
+    r"\b(?:match|game|contest|chase)\s+(?:is\s+over|ends|ended|concludes|complete|completed|tied)\b",
+    r"\b(?:end(?:s|ed|ing)?|seal(?:s|ed|ing)|clinch(?:es|ed|ing)|win(?:s|ning)?|won)\s+(?:the\s+)?(?:match|game|victory|chase)\b",
+    r"\bwon\s+by\s+\d+\s+(?:run|runs|wicket|wickets)\b",
+)
+_UNSUPPORTED_FIELDER_PATTERNS = (
+    r"\b(?:caught|stumped|run[\s-]+out|fielded)\s+by\b",
+    r"\bc\s+[A-Z][a-z]+\b",
+    r"\bc\s*&\s*b\b",
+    r"\b(?:take|takes|took|grab|grabs|grabbed|hold|holds|held|pull(?:s|ed)?\s+off)\s+(?:a|the)?\s*(?:\w+\s+){0,2}catch\b",
+    r"\b(?:keeper|wicketkeeper)\s+[A-Z][a-z]+\b",
+)
+
+
+def validate_ball_commentary(commentary: str, snap: dict) -> bool:
+    """Validate AI ball commentary strictly against committed ball & match snapshot facts."""
+    text = re.sub(r"\s+", " ", (commentary or "")).strip()
+    if not text:
+        return False
+
+    lowered = text.lower()
+    wickets = int(snap.get("score_wickets") or 0)
+    score_overs = str(snap.get("score_overs") or "")
+    delivery_notation = str(snap.get("delivery_notation") or "")
+    innings_ended = bool(
+        snap.get("innings_ended")
+        or snap.get("match_result")
+        or wickets >= MAX_WICKETS
+        or score_overs == f"{MAX_LEGAL_BALLS // BALLS_PER_OVER}.0"
+    )
+    match_ended = bool(snap.get("match_ended") or snap.get("match_result"))
+
+    # 1. Never claim innings/match ended unless confirmed
+    if not innings_ended and any(re.search(pat, lowered) for pat in _INNINGS_END_PATTERNS):
+        logger.warning("Rejected ball commentary claiming unconfirmed innings end seq=%s", snap.get("seq"))
+        return False
+    if not match_ended and any(re.search(pat, lowered) for pat in _MATCH_END_PATTERNS):
+        logger.warning("Rejected ball commentary claiming unconfirmed match end seq=%s", snap.get("seq"))
+        return False
+
+    # 2. Never invent fielder/catcher or mismatched dismissal methods
+    if any(re.search(pat, text, flags=re.IGNORECASE) for pat in _UNSUPPORTED_FIELDER_PATTERNS):
+        logger.warning("Rejected ball commentary mentioning unsupported fielder/catcher seq=%s", snap.get("seq"))
+        return False
+
+    is_wicket = bool(snap.get("is_wicket"))
+    wicket_type = str(snap.get("wicket_type") or "").strip().lower()
+    if not is_wicket:
+        if re.search(
+            r"\b(?:clean\s+bowled|caught\s+out|lbw|stumped|run[\s-]+out|dismissed|departs|perishes)\b",
+            lowered,
+        ) or re.search(r"\b(?:is|was)\s+(?:out|bowled)\b", lowered):
+            logger.warning("Rejected false wicket claim on non-wicket seq=%s", snap.get("seq"))
+            return False
+    else:
+        disallowed_methods: dict[str, tuple[str, ...]] = {
+            "caught": (r"\bclean\s+bowled\b", r"\b(?:is|was)\s+bowled\b", r"\bbowled\s+(?:out|him)\b", r"\blbw\b", r"\bstumped\b", r"\brun[\s-]+out\b"),
+            "bowled": (r"\bcaught\b", r"\blbw\b", r"\bstumped\b", r"\brun[\s-]+out\b"),
+            "lbw": (r"\bcaught\b", r"\bstumped\b", r"\brun[\s-]+out\b", r"\bclean\s+bowled\b"),
+            "stumped": (r"\bcaught\b", r"\blbw\b", r"\brun[\s-]+out\b", r"\bclean\s+bowled\b"),
+            "run_out": (r"\bcaught\b", r"\blbw\b", r"\bstumped\b", r"\bclean\s+bowled\b"),
+        }
+        for pat in disallowed_methods.get(wicket_type, ()):
+            if re.search(pat, lowered):
+                logger.warning("Rejected mismatched dismissal claim (%s) seq=%s", wicket_type, snap.get("seq"))
+                return False
+
+    # 3. Reject unsupported player names (all roster players not in this delivery + unverified full names)
+    involved_names = {
+        str(n).strip().lower()
+        for n in (snap.get("batter"), snap.get("bowler"), snap.get("dismissed_player"))
+        if n
+    }
+    for known in _ALL_KNOWN_PLAYERS:
+        known_l = known.lower()
+        if known_l not in involved_names and re.search(rf"\b{re.escape(known_l)}\b", lowered):
+            logger.warning("Rejected uninvolved roster player %s in ball commentary seq=%s", known, snap.get("seq"))
+            return False
+
+    allowed_tokens = {tok for full in involved_names for tok in full.split()}
+    for pair in re.findall(r"\b([A-Z][a-z]{2,}\s+[A-Z][a-z]{2,})\b", text):
+        pair_l = pair.lower()
+        if pair_l in involved_names or pair_l in _TEAM_NAME_PAIRS:
+            continue
+        first_tok, second_tok = pair_l.split()
+        if first_tok in allowed_tokens and second_tok in allowed_tokens:
+            continue
+        # Only allow non-player capitalized pairs if not introducing an unknown person name after "by/from/to/c"
+        if re.search(rf"\b(?:by|from|catch|fielder|keeper)\s+{re.escape(pair)}\b", text, flags=re.IGNORECASE):
+            logger.warning("Rejected unknown person name %s in ball commentary seq=%s", pair, snap.get("seq"))
+            return False
+
+    # 4. Verify exact score X/Y, decimal overs, boundaries, and target remaining runs
+    expected_score = f"{int(snap.get('score_runs') or 0)}/{wickets}"
+    for claimed_score in re.findall(r"\b\d+/\d+\b", text):
+        if claimed_score != expected_score:
+            logger.warning("Rejected wrong score %s (expected %s) seq=%s", claimed_score, expected_score, snap.get("seq"))
+            return False
+
+    valid_decimals = {d for d in (score_overs, delivery_notation) if d}
+    for claimed_dec in re.findall(r"\b\d+\.\d+\b", text):
+        if claimed_dec not in valid_decimals:
+            logger.warning("Rejected wrong over notation %s (expected %s) seq=%s", claimed_dec, valid_decimals, snap.get("seq"))
+            return False
+
+    runs_off_bat = int(snap.get("runs_off_bat") or 0)
+    if runs_off_bat != 6 and re.search(
+        r"\bsix(?:es)?\b(?!\s+(?:balls?|wickets?|runs?\s+(?:needed|required|shy|to\s+win))\b)",
+        lowered,
+    ):
+        logger.warning("Rejected false SIX claim seq=%s", snap.get("seq"))
+        return False
+    if runs_off_bat != 4 and re.search(
+        r"\bfour(?:s)?\b(?!\s+(?:balls?|wickets?|runs?\s+(?:needed|required|shy|to\s+win))\b)",
+        lowered,
+    ):
+        logger.warning("Rejected false FOUR claim seq=%s", snap.get("seq"))
+        return False
+
+    target_score = snap.get("target_score")
+    if target_score is not None:
+        needed = max(0, int(target_score) - int(snap.get("score_runs") or 0))
+        for claimed_need in re.findall(r"\b(\d+)\s+(?:more\s+)?(?:runs?\s+)?(?:needed|required|shy|to\s+win)\b", lowered):
+            if int(claimed_need) != needed:
+                logger.warning("Rejected wrong runs-needed claim %s (expected %s) seq=%s", claimed_need, needed, snap.get("seq"))
+                return False
+
+    return True
 
 
 def generate_ball_commentary(
     ball_snapshot: dict,
     gemini_client: GeminiClient | None,
 ) -> tuple[str, Literal["ai", "fallback"]]:
-    """Generate background AI commentary, falling back to factual summary on quota/errors."""
+    """Generate background AI commentary, falling back to factual summary on quota/errors/hallucinations."""
     fallback = generate_factual_ball_commentary(ball_snapshot)
     if gemini_client is None:
         return fallback, "fallback"
@@ -199,13 +374,13 @@ def generate_ball_commentary(
             user_prompt=f"<d>{json.dumps(compact_facts, separators=(',', ':'))}</d>",
             high_priority=False,
             max_output_tokens=110,
-            temperature=0.4,
+            temperature=0.3,
         )
         raw_text = res.data.get("commentary")
         if isinstance(raw_text, str):
-            cleaned = re.sub(r"\s+", " ", raw_text).strip()
-            if cleaned:
-                return cleaned[:240], "ai"
+            cleaned = re.sub(r"\s+", " ", raw_text).strip()[:240]
+            if cleaned and validate_ball_commentary(cleaned, ball_snapshot):
+                return cleaned, "ai"
     except (GeminiUnavailableError, GeminiSafetyBlockedError):
         pass
     except Exception:

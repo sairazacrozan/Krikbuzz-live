@@ -19,9 +19,11 @@ from app.realtime.publisher import InMemoryEventPublisher
 from app.seed import seed_demo_match
 from app.services.ai_cricket_service import (
     compact_ball_facts_for_prompt,
+    generate_ball_commentary,
     generate_factual_ball_commentary,
     is_key_commentary_moment,
     snapshot_ball_for_commentary,
+    validate_ball_commentary,
 )
 from app.services.commentary_worker import AICommentaryCoordinator
 from app.services.gemini_client import (
@@ -331,6 +333,138 @@ class Phase105ZeroCostCommentaryTests(unittest.IsolatedAsyncioTestCase):
         raw_bytes = len(json.dumps(snap))
         compact_bytes = len(json.dumps(compact_ball_facts_for_prompt(snap), separators=(",", ":")))
         self.assertLess(compact_bytes, raw_bytes * 0.65)
+
+    def test_rejects_production_hallucinations_innings_end_and_catcher_name(self):
+        # Reproduce Case 1 (seq 26283): claiming innings ended when 5 wickets fallen
+        snap_26283 = {
+            "match_id": "demo",
+            "seq": 26283,
+            "match_cycle_id": 111,
+            "innings": 1,
+            "delivery_notation": "7.1",
+            "batter": "Harsh Vardhan",
+            "bowler": "Surya Krishnan",
+            "batting_team": "KST",
+            "bowling_team": "CRY",
+            "runs_off_bat": 0,
+            "extra_runs": 0,
+            "extra_type": None,
+            "total_runs": 0,
+            "is_wicket": True,
+            "wicket_type": "bowled",
+            "dismissed_player": "Harsh Vardhan",
+            "is_legal_delivery": True,
+            "score_runs": 62,
+            "score_wickets": 5,
+            "score_overs": "7.1",
+            "target_score": None,
+            "innings_ended": False,
+            "match_ended": False,
+            "match_result": None,
+        }
+
+        class StubHallucinationClient:
+            def __init__(self, line: str):
+                self._line = line
+
+            def generate_json(self, **_kwargs):
+                return GeminiJsonResult(
+                    data={"commentary": self._line},
+                    model="openai/gpt-oss-20b",
+                    finish_reason="stop",
+                )
+
+        bad_innings_end = (
+            "Harsh Vardhan is out, bowled by Surya Krishnan, ending KST's innings at 62/5 after 7.1 overs."
+        )
+        txt1, src1 = generate_ball_commentary(snap_26283, StubHallucinationClient(bad_innings_end))
+        self.assertEqual(src1, "fallback")
+        self.assertEqual(txt1, generate_factual_ball_commentary(snap_26283))
+
+        # Reproduce Case 2 (seq 26290): inventing catcher Anirudh Gokhale on a caught dismissal
+        snap_26290 = {
+            "match_id": "demo",
+            "seq": 26290,
+            "match_cycle_id": 111,
+            "innings": 1,
+            "delivery_notation": "8.2",
+            "batter": "Siddharth Iyer",
+            "bowler": "Tejas Kulkarni",
+            "batting_team": "KST",
+            "bowling_team": "CRY",
+            "runs_off_bat": 0,
+            "extra_runs": 0,
+            "extra_type": None,
+            "total_runs": 0,
+            "is_wicket": True,
+            "wicket_type": "caught",
+            "dismissed_player": "Siddharth Iyer",
+            "is_legal_delivery": True,
+            "score_runs": 70,
+            "score_wickets": 6,
+            "score_overs": "8.2",
+            "target_score": None,
+            "innings_ended": False,
+            "match_ended": False,
+            "match_result": None,
+        }
+        bad_catcher = (
+            "Siddharth Iyer is out caught by Anirudh Gokhale in the 8.2nd over, leaving KST at 70/6."
+        )
+        txt2, src2 = generate_ball_commentary(snap_26290, StubHallucinationClient(bad_catcher))
+        self.assertEqual(src2, "fallback")
+        self.assertEqual(txt2, generate_factual_ball_commentary(snap_26290))
+
+        # Non-roster invented catcher & mismatched dismissal & wrong score also rejected
+        self.assertFalse(validate_ball_commentary("Siddharth Iyer caught by Rahul Kapoor at 70/6.", snap_26290))
+        self.assertFalse(validate_ball_commentary("Siddharth Iyer departs lbw at 70/6 in 8.2 overs.", snap_26290))
+        self.assertFalse(validate_ball_commentary("Siddharth Iyer is out caught at 99/6 in 8.2 overs.", snap_26290))
+
+        # Grounded caught commentary without invented fielder is accepted as AI
+        valid_caught = "Tejas Kulkarni strikes! Siddharth Iyer is caught out cleanly, leaving KST at 70/6 in 8.2 overs."
+        ok_txt, ok_src = generate_ball_commentary(snap_26290, StubHallucinationClient(valid_caught))
+        self.assertEqual(ok_src, "ai")
+        self.assertEqual(ok_txt, valid_caught)
+
+        # Confirmed innings_ended=True allows stating the innings concluded (while still rejecting unconfirmed match win)
+        snap_all_out = dict(snap_26283, score_wickets=10, innings_ended=True)
+        self.assertTrue(
+            validate_ball_commentary(
+                "Surya Krishnan bowls Harsh Vardhan, wrapping up KST's innings at 62/10 in 7.1 overs.",
+                snap_all_out,
+            )
+        )
+        self.assertFalse(
+            validate_ball_commentary(
+                "Surya Krishnan seals victory as CRY won the match!",
+                snap_all_out,
+            )
+        )
+
+    def test_snapshot_accurately_captures_innings_transition_flags(self):
+        from app.models import Match
+
+        eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(bind=eng)
+        SL = sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)
+        try:
+            with SL() as db:
+                seed_demo_match(db)
+                match = db.get(Match, "demo")
+                match.wickets = 9
+                db.commit()
+                res = generate_next_delivery(
+                    db,
+                    match_id="demo",
+                    outcome=DeliveryOutcome(is_wicket=True, wicket_type="bowled"),
+                )
+                snap = snapshot_ball_for_commentary(res.ball, res.match)
+                self.assertEqual(snap["innings"], 1)
+                self.assertEqual(snap["batting_team"], "KST")
+                self.assertTrue(snap["innings_ended"])
+                self.assertFalse(snap["match_ended"])
+        finally:
+            eng.dispose()
 
 
 if __name__ == "__main__":

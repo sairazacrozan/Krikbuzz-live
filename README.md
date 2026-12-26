@@ -7,7 +7,7 @@
 ![PostgreSQL](https://img.shields.io/badge/Database-Neon%20PostgreSQL-28784C?style=flat-square&logo=postgresql&logoColor=FFFDF7)
 ![Redis](https://img.shields.io/badge/Pub%2FSub-Upstash%20Redis-9F3934?style=flat-square&logo=redis&logoColor=FFFDF7)
 ![AI](https://img.shields.io/badge/AI-Groq%20%2B%20Gemini-B59450?style=flat-square)
-![Backend Tests](https://img.shields.io/badge/Backend%20Tests-83%20Passing-20543C?style=flat-square)
+![Backend Tests](https://img.shields.io/badge/Backend%20Tests-85%20Passing-20543C?style=flat-square)
 ![Frontend Tests](https://img.shields.io/badge/Frontend%20Tests-22%20Passing-20543C?style=flat-square)
 ![Lint](https://img.shields.io/badge/Lint-0%20Warnings%20%2F%200%20Errors-28784C?style=flat-square)
 
@@ -145,7 +145,7 @@ All production metrics below were measured directly against the deployed Railway
 - **Multi-instance Pub/Sub fanout, shared rate limiting, and lease failover** were additionally verified locally across **two Uvicorn instances** (`ports 8001` & `8002`, `25` clients per instance = `50` clients) connected to live Upstash Redis ([distributed_real_redis_report.json](backend/tests/distributed_real_redis_report.json)): `1,000 / 1,000` frames delivered, `183.46 ms` max latency, `2,250.22 ms` max simulator interval, `2.42%` backend CPU, `0` gaps or duplicates.
 
 ### Automated Verification Totals
-- **Backend:** `83` unit/integration tests + `test_security.py` passed.
+- **Backend:** `85` unit/integration tests + `test_security.py` passed.
 - **Frontend:** `22` unit/controller tests passed (`node --test`), `0` lint warnings/errors (`oxlint`), clean production bundle (`vite build`).
 
 ---
