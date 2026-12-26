@@ -24,13 +24,10 @@ from app.simulation.rules import (
 
 logger = logging.getLogger(__name__)
 
-_COMMENTARY_SYSTEM_PROMPT = """You are a live T20 cricket commentator for Krikbuzz Live.
-
-RULES:
-- Describe ONLY the delivery inside <delivery_facts> JSON.
-- Do NOT invent player career statistics, weather, crowd details, or events not in the JSON.
-- Write 1 or 2 vivid, concise cricket commentary sentences (maximum 220 characters total).
-- Return ONLY JSON: {"commentary": "..."}."""
+_COMMENTARY_SYSTEM_PROMPT = (
+    'Live T20 commentator. Use ONLY JSON in <d>. Never invent stats or events. '
+    'Output 1-2 crisp sentences (<=180 chars) as JSON {"commentary":"..."}.'
+)
 
 _SUMMARY_SYSTEM_PROMPT = """You are a cricket match analyst for Krikbuzz Live.
 
@@ -115,6 +112,31 @@ def generate_factual_ball_commentary(snap: dict) -> str:
     return f"{matchup} — {runs} {unit} taken cleanly {score_tag}."
 
 
+def compact_ball_facts_for_prompt(snap: dict) -> dict:
+    """Minimize token overhead by keeping only essential non-null delivery facts."""
+    compact: dict = {
+        "inn": snap.get("innings"),
+        "ov": snap.get("delivery_notation"),
+        "bat": snap.get("batter"),
+        "bowl": snap.get("bowler"),
+        "runs": snap.get("total_runs"),
+        "score": f"{snap.get('score_runs')}/{snap.get('score_wickets')} ({snap.get('score_overs')})",
+    }
+    if snap.get("batting_team"):
+        compact["team"] = snap["batting_team"]
+    if snap.get("runs_off_bat"):
+        compact["bat_runs"] = snap["runs_off_bat"]
+    if snap.get("extra_type"):
+        compact["extra"] = f"{snap['extra_type']}+{snap.get('extra_runs', 0)}"
+    if snap.get("is_wicket"):
+        compact["wicket"] = snap.get("wicket_type") or "out"
+        if snap.get("dismissed_player"):
+            compact["out"] = snap["dismissed_player"]
+    if snap.get("target_score") is not None:
+        compact["target"] = snap["target_score"]
+    return compact
+
+
 def generate_ball_commentary(
     ball_snapshot: dict,
     gemini_client: GeminiClient | None,
@@ -125,11 +147,12 @@ def generate_ball_commentary(
         return fallback, "fallback"
 
     try:
+        compact_facts = compact_ball_facts_for_prompt(ball_snapshot)
         res = gemini_client.generate_json(
             system_prompt=_COMMENTARY_SYSTEM_PROMPT,
-            user_prompt=f"<delivery_facts>\n{json.dumps(ball_snapshot)}\n</delivery_facts>",
+            user_prompt=f"<d>{json.dumps(compact_facts, separators=(',', ':'))}</d>",
             high_priority=False,
-            max_output_tokens=256,
+            max_output_tokens=110,
             temperature=0.4,
         )
         raw_text = res.data.get("commentary")

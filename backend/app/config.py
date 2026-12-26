@@ -9,6 +9,11 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
 
     DATABASE_URL: str
+    DB_POOL_SIZE: int = 8
+    DB_MAX_OVERFLOW: int = 12
+    DB_POOL_TIMEOUT_SECONDS: float = 10.0
+    DB_CONNECT_TIMEOUT_SECONDS: float = 5.0
+    WS_REPLAY_DB_CONCURRENCY: int = 6
 
     JWT_SECRET_KEY: str
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
@@ -23,6 +28,11 @@ class Settings(BaseSettings):
     MODERATION_API_KEY: str | None = None
     MODERATION_MODEL: str = ""
     MODERATION_TIMEOUT_SECONDS: float = 6.0
+    COMMENTARY_PROVIDER: str = "gemini"
+    COMMENTARY_API_KEY: str | None = None
+    COMMENTARY_MODEL: str = ""
+    COMMENTARY_BASE_URL: str = ""
+    COMMENTARY_TIMEOUT_SECONDS: float = 8.0
     GROQ_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
     CHAT_RATE_LIMIT_MAX_ATTEMPTS: int = 5

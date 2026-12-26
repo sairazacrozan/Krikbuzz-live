@@ -550,3 +550,207 @@ def build_gemini_client(
         timeout_seconds=float(app_settings.MODERATION_TIMEOUT_SECONDS),
         quota_coordinator=quota_coordinator,
     )
+
+
+class OpenAICompatibleJsonClient:
+    """Lightweight OpenAI-compatible JSON chat completions client (Groq, Ollama, vLLM)."""
+
+    def __init__(
+        self,
+        *,
+        endpoint: str,
+        model: str,
+        api_key: str | None = None,
+        timeout_seconds: float = 8.0,
+        quota_coordinator: SharedGeminiQuotaCoordinator | None = None,
+        provider_label: str = "openai_compatible",
+    ) -> None:
+        self.endpoint = endpoint.strip()
+        self.model = model.strip()
+        self.api_key = (api_key or "").strip() or None
+        self.timeout_seconds = max(1.0, float(timeout_seconds))
+        self.quota = quota_coordinator or SharedGeminiQuotaCoordinator(
+            max_concurrent=4,
+            background_rpm_limit=28,
+            cooldown_seconds=15.0,
+            daily_cooldown_seconds=180.0,
+        )
+        self.provider_label = provider_label
+
+    def generate_json(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        high_priority: bool,
+        max_output_tokens: int = 256,
+        temperature: float = 0.0,
+    ) -> GeminiJsonResult:
+        if not self.quota.try_enter(high_priority=high_priority):
+            raise GeminiUnavailableError(
+                "AI service is currently busy with higher-priority requests.",
+                is_rate_limited=True,
+            )
+
+        hit_rate_limit = False
+        daily_quota_hit = False
+        try:
+            body: dict[str, Any] = {
+                "model": self.model,
+                "temperature": float(temperature),
+                "max_tokens": int(max_output_tokens),
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
+            if self.provider_label == "groq":
+                body["response_format"] = {"type": "json_object"}
+
+            headers = {"Content-Type": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
+
+            req = urllib.request.Request(
+                self.endpoint,
+                data=json.dumps(body).encode("utf-8"),
+                method="POST",
+                headers=headers,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                api_status, safe_msg = parse_gemini_http_error(exc)
+                if exc.code == 429:
+                    hit_rate_limit = True
+                    lowered = safe_msg.lower()
+                    if "per day" in lowered or "daily" in lowered or "rpd" in lowered:
+                        daily_quota_hit = True
+                    logger.warning(
+                        "%s HTTP 429 status=%s model=%s daily=%s",
+                        self.provider_label,
+                        api_status,
+                        self.model,
+                        daily_quota_hit,
+                    )
+                    raise GeminiUnavailableError(
+                        "AI service quota temporarily reached. Please try again.",
+                        is_rate_limited=True,
+                    ) from exc
+                logger.warning(
+                    "%s HTTP error code=%s status=%s model=%s detail=%s",
+                    self.provider_label,
+                    exc.code,
+                    api_status,
+                    self.model,
+                    safe_msg,
+                )
+                raise GeminiUnavailableError(
+                    "AI service is temporarily unavailable. Please try again."
+                ) from exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                logger.warning(
+                    "%s request failed (%s) model=%s",
+                    self.provider_label,
+                    type(exc).__name__,
+                    self.model,
+                )
+                raise GeminiUnavailableError(
+                    "AI service is temporarily unavailable. Please try again."
+                ) from exc
+
+            try:
+                content = raw["choices"][0]["message"]["content"]
+                parsed = extract_json_object(content)
+                finish_reason = str(raw["choices"][0].get("finish_reason") or "stop")
+            except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                logger.warning(
+                    "%s returned malformed JSON (%s) model=%s",
+                    self.provider_label,
+                    type(exc).__name__,
+                    self.model,
+                )
+                raise GeminiUnavailableError(
+                    "AI service returned an invalid response. Please try again."
+                ) from exc
+
+            return GeminiJsonResult(
+                data=parsed,
+                model=self.model,
+                finish_reason=finish_reason,
+            )
+        finally:
+            self.quota.exit(
+                high_priority=high_priority,
+                rate_limited=hit_rate_limit,
+                daily_quota_exhausted=daily_quota_hit,
+            )
+
+
+_GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
+_DEFAULT_GROQ_COMMENTARY_MODEL = "llama-3.1-8b-instant"
+_commentary_quota_coordinator = SharedGeminiQuotaCoordinator(
+    max_concurrent=4,
+    background_rpm_limit=28,
+    cooldown_seconds=15.0,
+    daily_cooldown_seconds=180.0,
+)
+
+
+def build_commentary_client(
+    app_settings: Settings = default_settings,
+) -> GeminiClient | OpenAICompatibleJsonClient | None:
+    """Create the configured AI commentary provider client (Gemini, Groq, or OpenAI-compatible)."""
+    provider = (app_settings.COMMENTARY_PROVIDER or "gemini").strip().lower()
+    timeout_s = float(app_settings.COMMENTARY_TIMEOUT_SECONDS)
+
+    if provider == "gemini":
+        explicit_key = (app_settings.COMMENTARY_API_KEY or "").strip()
+        if explicit_key:
+            return GeminiClient(
+                api_key=explicit_key,
+                model=resolve_gemini_model(app_settings.COMMENTARY_MODEL or app_settings.MODERATION_MODEL),
+                timeout_seconds=timeout_s,
+            )
+        client = build_gemini_client(app_settings)
+        if client is not None and (app_settings.COMMENTARY_MODEL or "").strip():
+            return GeminiClient(
+                api_key=client.api_key,
+                model=resolve_gemini_model(app_settings.COMMENTARY_MODEL),
+                timeout_seconds=timeout_s,
+            )
+        return client
+
+    if provider == "groq":
+        api_key = (app_settings.COMMENTARY_API_KEY or app_settings.GROQ_API_KEY or "").strip()
+        if not api_key:
+            return None
+        model = (app_settings.COMMENTARY_MODEL or "").strip() or _DEFAULT_GROQ_COMMENTARY_MODEL
+        return OpenAICompatibleJsonClient(
+            endpoint=_GROQ_CHAT_ENDPOINT,
+            model=model,
+            api_key=api_key,
+            timeout_seconds=timeout_s,
+            quota_coordinator=_commentary_quota_coordinator,
+            provider_label="groq",
+        )
+
+    if provider == "openai_compatible":
+        base_url = (app_settings.COMMENTARY_BASE_URL or "").strip().rstrip("/")
+        model = (app_settings.COMMENTARY_MODEL or "").strip()
+        if not base_url or not model:
+            return None
+        endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
+        api_key = (app_settings.COMMENTARY_API_KEY or "").strip() or None
+        return OpenAICompatibleJsonClient(
+            endpoint=endpoint,
+            model=model,
+            api_key=api_key,
+            timeout_seconds=timeout_s,
+            quota_coordinator=_commentary_quota_coordinator,
+            provider_label="openai_compatible",
+        )
+
+    logger.warning("Unsupported COMMENTARY_PROVIDER=%s; using factual fallback", provider)
+    return None

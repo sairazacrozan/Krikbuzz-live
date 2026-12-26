@@ -2,6 +2,7 @@ import asyncio
 from contextlib import contextmanager
 import logging
 import os
+import weakref
 
 from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from sqlalchemy import select, text
@@ -22,6 +23,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["WebSocket"])
 
 REPLAY_CHUNK_SIZE = 200
+_REPLAY_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_replay_semaphore() -> asyncio.Semaphore:
+    """Return a per-event-loop semaphore capping simultaneous WS DB checkouts."""
+    loop = asyncio.get_running_loop()
+    sem = _REPLAY_SEMAPHORES.get(loop)
+    limit = max(1, int(settings.WS_REPLAY_DB_CONCURRENCY))
+    if sem is None or getattr(sem, "_krikbuzz_limit", None) != limit:
+        sem = asyncio.Semaphore(limit)
+        sem._krikbuzz_limit = limit  # type: ignore[attr-defined]
+        _REPLAY_SEMAPHORES[loop] = sem
+    return sem
 
 
 @contextmanager
@@ -50,7 +66,7 @@ def _load_match_and_replay_sync(
     statement_timeout_ms: int,
     limit: int | None = None,
 ) -> tuple[bool, list[dict]]:
-    """Verify match existence and fetch persisted balls with seq > since."""
+    """Verify match existence and fetch persisted balls with seq > since in one DB session."""
     with _open_db_session(app) as db:
         dialect_name = db.bind.dialect.name if db.bind is not None else ""
         if dialect_name == "postgresql":
@@ -59,9 +75,15 @@ def _load_match_and_replay_sync(
                 {"stmt_ms": f"{max(100, int(statement_timeout_ms))}ms"},
             )
 
-        exists = db.scalar(select(Match.id).where(Match.id == match_id))
-        if exists is None:
+        row = db.execute(
+            select(Match.id, Match.latest_seq).where(Match.id == match_id)
+        ).first()
+        if row is None:
             return False, []
+
+        # Fast path: skip querying the balls table when client is already caught up.
+        if int(row.latest_seq) <= since:
+            return True, []
 
         stmt = (
             select(Ball)
@@ -75,17 +97,6 @@ def _load_match_and_replay_sync(
 
         # Historical replay preserves each ball's original snapshot (match=None).
         return True, [serialize_ws_ball_event(ball) for ball in balls]
-
-
-def _match_exists_sync(app: FastAPI, match_id: str, statement_timeout_ms: int) -> bool:
-    with _open_db_session(app) as db:
-        dialect_name = db.bind.dialect.name if db.bind is not None else ""
-        if dialect_name == "postgresql":
-            db.execute(
-                text("SELECT set_config('statement_timeout', :stmt_ms, true)"),
-                {"stmt_ms": f"{max(100, int(statement_timeout_ms))}ms"},
-            )
-        return db.scalar(select(Match.id).where(Match.id == match_id)) is not None
 
 
 def _parse_ws_params(websocket: WebSocket) -> tuple[str | None, int | None, str | None]:
@@ -137,24 +148,9 @@ async def match_websocket(websocket: WebSocket):
         await _reject_ws(websocket, "Realtime service unavailable", code=1011)
         return
 
-    try:
-        exists = await asyncio.to_thread(
-            _match_exists_sync,
-            websocket.app,
-            match_id,
-            settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
-        )
-    except SQLAlchemyError:
-        logger.warning("Database error validating WebSocket matchId=%s", match_id)
-        await _reject_ws(websocket, "Service temporarily unavailable", code=1011)
-        return
-
-    if not exists:
-        await _reject_ws(websocket, "Match not found", code=1008)
-        return
-
     await websocket.accept()
     sub = await manager.register(websocket, match_id=match_id, since=since)
+    replay_semaphore = _get_replay_semaphore()
 
     try:
         high_watermark = since
@@ -162,16 +158,24 @@ async def match_websocket(websocket: WebSocket):
         cursor = since
 
         while not sub.closed:
-            still_exists, chunk = await asyncio.to_thread(
-                _load_match_and_replay_sync,
-                websocket.app,
-                match_id,
-                cursor,
-                settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
-                REPLAY_CHUNK_SIZE,
-            )
+            try:
+                async with replay_semaphore:
+                    still_exists, chunk = await asyncio.to_thread(
+                        _load_match_and_replay_sync,
+                        websocket.app,
+                        match_id,
+                        cursor,
+                        settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
+                        REPLAY_CHUNK_SIZE,
+                    )
+            except SQLAlchemyError:
+                logger.warning("Database error during WebSocket replay for matchId=%s", match_id)
+                reason = "Service temporarily unavailable" if cursor == since else "Database error during replay"
+                await manager.send_error_and_disconnect(sub, reason, code=1011)
+                return
+
             if not still_exists:
-                await manager.disconnect(sub, code=1008, reason="Match not found")
+                await manager.send_error_and_disconnect(sub, "Match not found", code=1008)
                 return
 
             if not chunk:
@@ -214,7 +218,7 @@ async def match_websocket(websocket: WebSocket):
         pass
     except SQLAlchemyError:
         logger.warning("Database error during WebSocket replay for matchId=%s", match_id)
-        await manager.disconnect(sub, code=1011, reason="Database error during replay")
+        await manager.send_error_and_disconnect(sub, "Database error during replay", code=1011)
         return
     except Exception:
         logger.exception("Unexpected WebSocket error for matchId=%s", match_id)
@@ -242,6 +246,7 @@ async def realtime_stats(
         "server_pid": os.getpid(),
         "realtime_mode": "redis" if redis_stats is not None else "single_instance",
         "active_websocket_connections": active_connections,
+        "ws_replay_db_concurrency": int(settings.WS_REPLAY_DB_CONCURRENCY),
         "simulator_running": bool(simulator and simulator.is_running),
         "simulator_owner_id": simulator.owner_id if simulator is not None else None,
         "redis": redis_stats,

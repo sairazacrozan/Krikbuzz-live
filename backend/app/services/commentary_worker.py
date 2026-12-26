@@ -24,7 +24,11 @@ from app.services.ai_cricket_service import (
     generate_innings_summary_text,
     snapshot_ball_for_commentary,
 )
-from app.services.gemini_client import GeminiClient, build_gemini_client
+from app.services.gemini_client import (
+    GeminiClient,
+    build_commentary_client,
+    build_gemini_client,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +112,10 @@ class AICommentaryCoordinator:
     ) -> None:
         self.publisher = publisher
         self.session_factory = session_factory
-        self.client_factory = client_factory or (lambda: build_gemini_client(settings))
+        self.client_factory = client_factory or (lambda: build_commentary_client(settings))
+        self.summary_client_factory = client_factory or (
+            lambda: build_gemini_client(settings) or build_commentary_client(settings)
+        )
         self.max_queue_size = max(2, int(max_queue_size))
         self.summary_cache_limit = max(4, int(summary_cache_limit))
         self.redis_client = redis_client
@@ -424,13 +431,13 @@ class AICommentaryCoordinator:
                 self.skipped_locked_jobs += 1
                 return
             try:
-                effective_client = client if settings.AI_INNINGS_SUMMARY_ENABLED else None
+                summary_client = self.summary_client_factory() if settings.AI_INNINGS_SUMMARY_ENABLED else None
                 summary_text, summary_src, context = await asyncio.to_thread(
                     self._build_and_summarize_innings_sync,
                     job.match_id,
                     cycle_id,
                     innings,
-                    effective_client,
+                    summary_client,
                 )
                 self.cache_summary(
                     job.match_id,

@@ -14,9 +14,10 @@ else:
     engine = create_engine(
         settings.DATABASE_URL,
         pool_pre_ping=True,
-        pool_size=5,
-        max_overflow=10,
-        connect_args={"connect_timeout": 5},
+        pool_size=max(2, int(settings.DB_POOL_SIZE)),
+        max_overflow=max(0, int(settings.DB_MAX_OVERFLOW)),
+        pool_timeout=max(1.0, float(settings.DB_POOL_TIMEOUT_SECONDS)),
+        connect_args={"connect_timeout": max(1, int(settings.DB_CONNECT_TIMEOUT_SECONDS))},
     )
 
 

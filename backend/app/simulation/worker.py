@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import time
 import uuid
@@ -49,6 +50,7 @@ class DemoMatchSimulator:
 
         self._stop_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
+        self._executor: ThreadPoolExecutor | None = None
 
         self.ticks_completed = 0
         self.last_error: str | None = None
@@ -98,6 +100,12 @@ class DemoMatchSimulator:
                     )
                 raise
 
+    async def _run_sim_blocking(self, fn):
+        loop = asyncio.get_running_loop()
+        if self._executor is not None:
+            return await loop.run_in_executor(self._executor, fn)
+        return await asyncio.to_thread(fn)
+
     async def _run_loop(self) -> None:
         consecutive_errors = 0
 
@@ -106,7 +114,7 @@ class DemoMatchSimulator:
                 tick_start = time.monotonic()
 
                 try:
-                    result = await asyncio.to_thread(self.run_once_sync)
+                    result = await self._run_sim_blocking(self.run_once_sync)
                     consecutive_errors = 0
                     self.last_error = None
 
@@ -140,7 +148,7 @@ class DemoMatchSimulator:
             raise
         finally:
             try:
-                await asyncio.to_thread(self._release_ownership_sync)
+                await self._run_sim_blocking(self._release_ownership_sync)
             except Exception:
                 pass
 
@@ -149,6 +157,11 @@ class DemoMatchSimulator:
         if self.is_running:
             return
 
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix=f"sim-{self.match_id[:16]}",
+            )
         self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(
             self._run_loop(),
@@ -173,3 +186,7 @@ class DemoMatchSimulator:
                 pass
             finally:
                 self._task = None
+
+        if self._executor is not None:
+            self._executor.shutdown(wait=False, cancel_futures=False)
+            self._executor = None

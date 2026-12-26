@@ -298,6 +298,27 @@ class ConnectionManager:
         except Exception:
             pass
 
+    async def send_error_and_disconnect(
+        self,
+        sub: ClientSubscription,
+        detail: str,
+        code: int = 1008,
+    ) -> None:
+        """Send an error frame through the client's single writer, then close cleanly."""
+        if not sub.closed:
+            try:
+                await asyncio.wait_for(
+                    sub.queue.put({"type": "error", "detail": detail}),
+                    timeout=min(1.5, self.send_timeout_seconds),
+                )
+                await asyncio.wait_for(
+                    sub.queue.join(),
+                    timeout=min(1.5, self.send_timeout_seconds),
+                )
+            except (TimeoutError, asyncio.CancelledError, Exception):
+                pass
+        await self.disconnect(sub, code=code, reason=detail)
+
     async def shutdown(self) -> None:
         """Gracefully close all active WebSocket connections on server shutdown."""
         async with self._lock:
