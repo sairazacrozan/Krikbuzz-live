@@ -243,6 +243,14 @@ export function normalizeIncomingDeliveryEvent(payload) {
         return { kind: 'leaderboard_update', event: payload }
     }
 
+    if (payload.type === 'sync_required') {
+        return {
+            kind: 'sync_required',
+            match_id: payload.match_id || null,
+            reason: payload.reason || 'reconnect'
+        }
+    }
+
     if (
         payload.type === 'chat_message' &&
         typeof payload.match_id === 'string' &&

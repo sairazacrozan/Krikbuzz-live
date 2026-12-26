@@ -1,0 +1,333 @@
+{
+  "timestamp_utc": "2026-12-26T07:30:21.534035+00:00",
+  "config": {
+    "url": "http://127.0.0.1:8001",
+    "urls": [
+      "http://127.0.0.1:8001",
+      "http://127.0.0.1:8002"
+    ],
+    "ws_base": "ws://127.0.0.1:8001",
+    "ws_bases": [
+      "ws://127.0.0.1:8001",
+      "ws://127.0.0.1:8002"
+    ],
+    "match_id": "dist_aa0aa3a16e",
+    "isolated_server": false,
+    "clients": 50,
+    "expected_deliveries": 20,
+    "reconnect_clients": 10,
+    "reconnect_deliveries": 10
+  },
+  "load_test": {
+    "total_connected_clients": 50,
+    "successful_connections": 50,
+    "failed_connections": 0,
+    "deliveries_generated": 20,
+    "expected_messages_received": 1000,
+    "actual_messages_received": 1000,
+    "delivery_success_percentage": 100.0,
+    "identical_sequences_across_clients": true,
+    "duplicate_count": 0,
+    "missing_delivery_count": 0,
+    "out_of_order_delivery_count": 0,
+    "commit_to_receive_latency": {
+      "count": 958,
+      "min_ms": 1.239,
+      "avg_ms": 66.768,
+      "median_ms": 62.277,
+      "p95_ms": 152.346,
+      "p99_ms": 182.214,
+      "max_ms": 183.459,
+      "exceeding_1000ms": 0
+    },
+    "inter_delivery_interval_ms": {
+      "count": 19,
+      "min_ms": 1617.915,
+      "avg_ms": 2000.448,
+      "median_ms": 2010.262,
+      "p95_ms": 2234.711,
+      "p99_ms": 2247.121,
+      "max_ms": 2250.224,
+      "exceeding_1000ms": 19
+    }
+  },
+  "reconnection_test": {
+    "disconnected_clients": 10,
+    "remaining_live_clients": 40,
+    "reconnected_ok": 10,
+    "reconnection_success_rate": 100.0,
+    "replayed_and_live_counts_per_client": [
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12
+    ],
+    "duplicate_count": 0,
+    "missing_delivery_count": 0,
+    "out_of_order_delivery_count": 0
+  },
+  "concurrent_simulation_test": {
+    "skipped": false,
+    "manual_deliveries_triggered": 5,
+    "manual_seqs": [
+      40,
+      42,
+      43,
+      45,
+      47
+    ],
+    "all_clients_received_manual_in_order": true,
+    "db_latest_seq": 47,
+    "http_request_to_all_clients_receive_ms": {
+      "count": 5,
+      "min_ms": 644.826,
+      "avg_ms": 721.82,
+      "median_ms": 676.642,
+      "p95_ms": 831.266,
+      "p99_ms": 841.302,
+      "max_ms": 843.811,
+      "exceeding_1000ms": 0
+    }
+  },
+  "resources": {
+    "backend_cpu_percent_during_load": 2.42,
+    "process_before": {
+      "available": true,
+      "pid": 9812,
+      "cpu_seconds": 1.7969,
+      "working_set_mb": 111.74,
+      "private_mb": 87.32,
+      "sampled_at": 1970.7371848
+    },
+    "process_peak_load": {
+      "available": true,
+      "pid": 9812,
+      "cpu_seconds": 2.75,
+      "working_set_mb": 121.79,
+      "private_mb": 99.28,
+      "sampled_at": 2010.0974164
+    },
+    "process_after_disconnect": {
+      "available": true,
+      "pid": 9812,
+      "cpu_seconds": 3.5781,
+      "working_set_mb": 123.76,
+      "private_mb": 100.87,
+      "sampled_at": 2041.7196774
+    },
+    "server_stats_before": {
+      "available": true,
+      "server_pid": 9812,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "48527246920248878fb1f7bacdb20769",
+      "redis": {
+        "instance_id": "ad3be7cc4e914a15be43dfcaf06c0cc3",
+        "redis_target": "rediss://witty-dodo-186955.upstash.io:6379",
+        "channel_prefix": "bench_fde3742f",
+        "connected": true,
+        "subscriber_running": true,
+        "publisher_running": true,
+        "publish_queue_depth": 0,
+        "published_events": 0,
+        "received_events": 2,
+        "ignored_self_events": 0,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": -3
+    },
+    "server_stats_peak_load": {
+      "available": true,
+      "server_pid": 9812,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 25,
+      "simulator_running": true,
+      "simulator_owner_id": "48527246920248878fb1f7bacdb20769",
+      "redis": {
+        "instance_id": "ad3be7cc4e914a15be43dfcaf06c0cc3",
+        "redis_target": "rediss://witty-dodo-186955.upstash.io:6379",
+        "channel_prefix": "bench_fde3742f",
+        "connected": true,
+        "subscriber_running": true,
+        "publisher_running": true,
+        "publish_queue_depth": 0,
+        "published_events": 0,
+        "received_events": 41,
+        "ignored_self_events": 0,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "server_stats_after_disconnect": {
+      "available": true,
+      "server_pid": 9812,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "48527246920248878fb1f7bacdb20769",
+      "redis": {
+        "instance_id": "ad3be7cc4e914a15be43dfcaf06c0cc3",
+        "redis_target": "rediss://witty-dodo-186955.upstash.io:6379",
+        "channel_prefix": "bench_fde3742f",
+        "connected": true,
+        "subscriber_running": true,
+        "publisher_running": true,
+        "publish_queue_depth": 0,
+        "published_events": 10,
+        "received_events": 73,
+        "ignored_self_events": 10,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "pg_stat_activity_connections": "not_measured (external server)"
+  },
+  "distributed_verification": {
+    "redis_backend": "Managed Redis (rediss://witty-dodo-186955.upstash.io:6379)",
+    "database_backend": "PostgreSQL",
+    "channel_prefix": "bench_fde3742f",
+    "instance_a_port": 8001,
+    "instance_b_port": 8002,
+    "client_distribution": "25 on 8001, 25 on 8002",
+    "cross_instance_feature_checks": {
+      "gemini_moderation_http_status": 503,
+      "cross_instance_chat_delivered_to_b": true,
+      "chat_rate_limit_statuses": [
+        503,
+        503,
+        503,
+        503,
+        503,
+        429
+      ],
+      "ask_rate_limit_statuses": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        429
+      ],
+      "sim_seqs_delivered_to_both": true,
+      "leaderboard_update_received_both": true,
+      "commentary_update_received_both": true,
+      "innings_summary_received_both": true,
+      "innings_summary_consistent": true
+    },
+    "instance_a_stats_pre_failover": {
+      "server_pid": 9812,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "48527246920248878fb1f7bacdb20769",
+      "redis": {
+        "instance_id": "ad3be7cc4e914a15be43dfcaf06c0cc3",
+        "redis_target": "rediss://witty-dodo-186955.upstash.io:6379",
+        "channel_prefix": "bench_fde3742f",
+        "connected": true,
+        "subscriber_running": true,
+        "publisher_running": true,
+        "publish_queue_depth": 0,
+        "published_events": 10,
+        "received_events": 73,
+        "ignored_self_events": 10,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "instance_b_stats_pre_failover": {
+      "server_pid": 11472,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "78d87fa3cef64dd98a7dd9514e542536",
+      "redis": {
+        "instance_id": "76a471f1f98a497dbb92bf73745599d6",
+        "redis_target": "rediss://witty-dodo-186955.upstash.io:6379",
+        "channel_prefix": "bench_fde3742f",
+        "connected": true,
+        "subscriber_running": true,
+        "publisher_running": true,
+        "publish_queue_depth": 0,
+        "published_events": 73,
+        "received_events": 10,
+        "ignored_self_events": 73,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "instance_b_worker_process": {
+      "cpu_percent_across_suite": 3.06,
+      "before": {
+        "available": true,
+        "pid": 11472,
+        "cpu_seconds": 1.7812,
+        "working_set_mb": 112.21,
+        "private_mb": 88.37,
+        "sampled_at": 1969.9538478
+      },
+      "after": {
+        "available": true,
+        "pid": 11472,
+        "cpu_seconds": 3.9844,
+        "working_set_mb": 123.48,
+        "private_mb": 101.05,
+        "sampled_at": 2041.9043621
+      }
+    },
+    "failover_verification": {
+      "failover_deliveries_observed": [
+        48,
+        49
+      ],
+      "strictly_increasing_past_prev_seq": true,
+      "instance_b_health": {
+        "status": "ok",
+        "mode": "redis",
+        "redis_enabled": true,
+        "redis_connected": true,
+        "subscriber_running": true,
+        "simulator_running": true
+      }
+    },
+    "fault_recovery_verification": {
+      "idle_catchup_without_next_ball": true,
+      "idle_catchup_subscriber_stayed_connected": true,
+      "real_tls_reconnect_count": 1,
+      "real_tls_reconnect_recovered_seq": true,
+      "real_tls_reconnect_emitted_sync": true
+    }
+  }
+}

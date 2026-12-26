@@ -1,10 +1,20 @@
 from abc import ABC, abstractmethod
 from collections import deque
 from dataclasses import dataclass
+import logging
 import math
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
+import uuid
+
+from redis.exceptions import RedisError
+
+logger = logging.getLogger(__name__)
+
+
+class RateLimiterUnavailableError(RuntimeError):
+    """Raised when distributed rate limiting backend is unavailable."""
 
 
 @dataclass(frozen=True)
@@ -114,3 +124,96 @@ class RollingWindowRateLimiter(RateLimiter):
         with self._lock:
             self._attempts.clear()
             self._ops_since_cleanup = 0
+
+
+_SLIDING_WINDOW_LUA = """
+local t = redis.call('TIME')
+local now_ms = (tonumber(t[1]) * 1000) + math.floor(tonumber(t[2]) / 1000)
+local window_ms = tonumber(ARGV[1])
+local max_attempts = tonumber(ARGV[2])
+local member = tostring(now_ms) .. ':' .. ARGV[3]
+local cutoff = now_ms - window_ms
+
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
+local current = redis.call('ZCARD', KEYS[1])
+
+if current >= max_attempts then
+    local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+    local retry_ms = window_ms
+    if oldest[2] ~= nil then
+        retry_ms = math.max(1, (tonumber(oldest[2]) + window_ms) - now_ms)
+    end
+    redis.call('PEXPIRE', KEYS[1], math.max(1000, window_ms))
+    return {0, 0, math.ceil(retry_ms / 1000)}
+end
+
+redis.call('ZADD', KEYS[1], now_ms, member)
+redis.call('PEXPIRE', KEYS[1], math.max(1000, window_ms + 1000))
+local remaining = math.max(0, max_attempts - (current + 1))
+return {1, remaining, 0}
+"""
+
+
+class RedisSlidingWindowRateLimiter(RateLimiter):
+    """Atomic Redis sorted-set rolling-window rate limiter shared across instances."""
+
+    def __init__(
+        self,
+        redis_client: Any,
+        *,
+        max_attempts: int = 5,
+        window_seconds: float = 10.0,
+        scope: str = "chat",
+        key_prefix: str = "krikbuzz",
+    ) -> None:
+        self.redis_client = redis_client
+        self.max_attempts = max(1, int(max_attempts))
+        self.window_seconds = max(0.5, float(window_seconds))
+        self.scope = (scope or "default").strip()
+        self.key_prefix = (key_prefix or "krikbuzz").strip().rstrip(":")
+        self._script = redis_client.register_script(_SLIDING_WINDOW_LUA)
+
+    def _key(self, user_id: int) -> str:
+        return f"{self.key_prefix}:ratelimit:{self.scope}:{user_id}"
+
+    def check_and_record(self, user_id: int) -> RateLimitDecision:
+        window_ms = max(500, int(round(self.window_seconds * 1000)))
+        nonce = uuid.uuid4().hex[:12]
+        key = self._key(user_id)
+        try:
+            raw = self._script(
+                keys=[key],
+                args=[window_ms, self.max_attempts, nonce],
+            )
+            allowed = bool(int(raw[0]) == 1)
+            remaining = max(0, int(raw[1]))
+            retry_after = max(0, int(raw[2]))
+            return RateLimitDecision(
+                allowed=allowed,
+                limit=self.max_attempts,
+                remaining=remaining,
+                retry_after_seconds=retry_after,
+                window_seconds=self.window_seconds,
+            )
+        except (RedisError, OSError, TimeoutError, TypeError, ValueError, IndexError) as exc:
+            logger.warning(
+                "Distributed rate limiter error scope=%s (%s)",
+                self.scope,
+                type(exc).__name__,
+            )
+            raise RateLimiterUnavailableError(
+                "Rate limiting service temporarily unavailable. Please try again."
+            ) from exc
+
+    def reset(self) -> None:
+        pattern = f"{self.key_prefix}:ratelimit:{self.scope}:*"
+        try:
+            keys = list(self.redis_client.scan_iter(match=pattern))
+            if keys:
+                self.redis_client.delete(*keys)
+        except (RedisError, OSError, TimeoutError) as exc:
+            logger.warning(
+                "Failed resetting distributed rate limiter scope=%s (%s)",
+                self.scope,
+                type(exc).__name__,
+            )

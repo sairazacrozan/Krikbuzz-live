@@ -454,6 +454,7 @@ class SimulatorWorkerTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(main_module, "SessionLocal", self.SessionLocal),
             patch.object(main_module, "engine", self.engine),
+            patch.object(main_module.settings, "REDIS_ENABLED", False),
             patch.object(main_module.settings, "SIMULATOR_ENABLED", True),
             patch.object(main_module.settings, "SIMULATOR_INTERVAL_SECONDS", 0.2),
         ):

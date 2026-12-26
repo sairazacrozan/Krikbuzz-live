@@ -53,6 +53,28 @@ class ConnectionManager:
                 return len(self._connections.get(match_id, ()))
             return sum(len(subs) for subs in self._connections.values())
 
+    async def active_match_ids(self) -> list[str]:
+        async with self._lock:
+            return [mid for mid, subs in self._connections.items() if subs]
+
+    async def min_live_seq_by_match(self) -> dict[str, int]:
+        """Return lowest last_enqueued_seq among active live clients per match."""
+        result: dict[str, int] = {}
+        async with self._lock:
+            for mid, subs in self._connections.items():
+                live_seqs = [
+                    int(sub.last_enqueued_seq)
+                    for sub in subs
+                    if not sub.closed and not sub.is_replaying
+                ]
+                if live_seqs:
+                    result[mid] = min(live_seqs)
+                elif subs:
+                    all_seqs = [int(sub.last_enqueued_seq) for sub in subs if not sub.closed]
+                    if all_seqs:
+                        result[mid] = min(all_seqs)
+        return result
+
     async def register(self, websocket: WebSocket, match_id: str, since: int) -> ClientSubscription:
         """Register a client in buffering mode before querying DB replay."""
         sub = ClientSubscription(

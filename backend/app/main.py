@@ -1,16 +1,19 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 
 from app.config import settings
 from app.database import SessionLocal, engine
 from app.models.ball import Ball
 from app.models.match import Match
-from app.realtime import ConnectionManager, InMemoryEventPublisher
+from app.realtime import ConnectionManager, InMemoryEventPublisher, RedisEventPublisher
+from app.realtime.redis_client import create_sync_redis_client, sanitize_redis_url
 from app.routers.ai import router as ai_router
 from app.routers.auth import router as auth_router
 from app.routers.chat import router as chat_router
@@ -21,7 +24,14 @@ from app.routers.ws import _open_db_session, router as ws_router
 from app.schemas.match import serialize_ws_ball_event
 from app.seed import seed_demo_match
 from app.services.commentary_worker import AICommentaryCoordinator
+from app.services.gemini_client import (
+    RedisDistributedQuotaCoordinator,
+    set_shared_quota_coordinator,
+)
+from app.services.rate_limiter import RedisSlidingWindowRateLimiter, RollingWindowRateLimiter
 from app.simulation.worker import DemoMatchSimulator
+
+logger = logging.getLogger(__name__)
 
 
 def _seed_demo_sync() -> None:
@@ -68,11 +78,108 @@ commentary_coordinator = AICommentaryCoordinator(
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Manage background demo match seeding, simulator, AI commentary, and WebSocket hub."""
+    """Manage demo match seeding, simulator, Redis/in-memory realtime hub, and AI workers."""
+    redis_url = settings.validate_redis_configuration()
+    redis_sync_client = None
+    active_publisher = event_publisher
+    active_coordinator = commentary_coordinator
+
     application.state.connection_manager = connection_manager
-    application.state.publisher = event_publisher
-    application.state.commentary_coordinator = commentary_coordinator
     application.state.event_loop = asyncio.get_running_loop()
+
+    if redis_url is not None:
+        try:
+            redis_sync_client = create_sync_redis_client(
+                redis_url,
+                socket_timeout=settings.REDIS_SOCKET_TIMEOUT_SECONDS,
+                socket_connect_timeout=settings.REDIS_CONNECT_TIMEOUT_SECONDS,
+                tls_cert_reqs=settings.REDIS_TLS_CERT_REQS,
+            )
+            await asyncio.to_thread(redis_sync_client.ping)
+        except Exception as exc:
+            if redis_sync_client is not None:
+                try:
+                    redis_sync_client.close()
+                except Exception:
+                    pass
+            raise RuntimeError(
+                f"REDIS_ENABLED=true but Redis ping failed ({sanitize_redis_url(redis_url)}): {type(exc).__name__}"
+            ) from exc
+
+        active_publisher = RedisEventPublisher(
+            connection_manager,
+            redis_url=redis_url,
+            channel_prefix=settings.REDIS_CHANNEL_PREFIX,
+            replay_fetcher=_fetch_committed_gap_events_sync,
+            socket_timeout_seconds=settings.REDIS_SOCKET_TIMEOUT_SECONDS,
+            connect_timeout_seconds=settings.REDIS_CONNECT_TIMEOUT_SECONDS,
+            reconnect_initial_seconds=settings.REDIS_RECONNECT_INITIAL_SECONDS,
+            reconnect_max_seconds=settings.REDIS_RECONNECT_MAX_SECONDS,
+            publish_timeout_seconds=settings.REDIS_PUBLISH_TIMEOUT_SECONDS,
+            catchup_interval_seconds=settings.REDIS_CATCHUP_INTERVAL_SECONDS,
+            tls_cert_reqs=settings.REDIS_TLS_CERT_REQS,
+        )
+        try:
+            await active_publisher.start()
+        except Exception:
+            try:
+                redis_sync_client.close()
+            except Exception:
+                pass
+            raise
+
+        application.state.chat_rate_limiter = RedisSlidingWindowRateLimiter(
+            redis_sync_client,
+            max_attempts=settings.CHAT_RATE_LIMIT_MAX_ATTEMPTS,
+            window_seconds=settings.CHAT_RATE_LIMIT_WINDOW_SECONDS,
+            scope="chat",
+            key_prefix=settings.REDIS_CHANNEL_PREFIX,
+        )
+        application.state.ask_rate_limiter = RedisSlidingWindowRateLimiter(
+            redis_sync_client,
+            max_attempts=settings.ASK_RATE_LIMIT_MAX_ATTEMPTS,
+            window_seconds=settings.ASK_RATE_LIMIT_WINDOW_SECONDS,
+            scope="ask",
+            key_prefix=settings.REDIS_CHANNEL_PREFIX,
+        )
+        set_shared_quota_coordinator(
+            RedisDistributedQuotaCoordinator(
+                redis_sync_client,
+                key_prefix=settings.REDIS_CHANNEL_PREFIX,
+                background_rpm_limit=settings.GEMINI_DISTRIBUTED_BACKGROUND_RPM,
+            )
+        )
+        active_coordinator = AICommentaryCoordinator(
+            publisher=active_publisher,
+            session_factory=SessionLocal,
+            redis_client=redis_sync_client,
+            lock_key_prefix=settings.REDIS_CHANNEL_PREFIX,
+            lock_ttl_seconds=settings.REDIS_COMMENTARY_LOCK_TTL_SECONDS,
+            startup_recovery_min_age_seconds=max(20.0, float(settings.REDIS_COMMENTARY_LOCK_TTL_SECONDS)),
+            instance_id=active_publisher.instance_id,
+        )
+        logger.info(
+            "Realtime mode: distributed Redis Pub/Sub (%s, prefix=%s)",
+            sanitize_redis_url(redis_url),
+            settings.REDIS_CHANNEL_PREFIX,
+        )
+    else:
+        application.state.chat_rate_limiter = RollingWindowRateLimiter(
+            max_attempts=settings.CHAT_RATE_LIMIT_MAX_ATTEMPTS,
+            window_seconds=settings.CHAT_RATE_LIMIT_WINDOW_SECONDS,
+        )
+        application.state.ask_rate_limiter = RollingWindowRateLimiter(
+            max_attempts=settings.ASK_RATE_LIMIT_MAX_ATTEMPTS,
+            window_seconds=settings.ASK_RATE_LIMIT_WINDOW_SECONDS,
+        )
+        set_shared_quota_coordinator(None)
+        logger.info(
+            "Realtime mode: single-instance in-memory (REDIS_ENABLED=false; multi-instance fanout disabled)"
+        )
+
+    application.state.publisher = active_publisher
+    application.state.commentary_coordinator = active_coordinator
+    application.state.redis_sync_client = redis_sync_client
 
     simulator = DemoMatchSimulator(
         session_factory=SessionLocal,
@@ -81,12 +188,12 @@ async def lifespan(application: FastAPI):
         interval_seconds=settings.SIMULATOR_INTERVAL_SECONDS,
         lock_timeout_ms=settings.SIMULATOR_LOCK_TIMEOUT_MS,
         statement_timeout_ms=settings.SIMULATOR_STATEMENT_TIMEOUT_MS,
-        publisher=event_publisher,
-        commentary_coordinator=commentary_coordinator,
+        publisher=active_publisher,
+        commentary_coordinator=active_coordinator,
     )
     application.state.simulator = simulator
 
-    await commentary_coordinator.start()
+    await active_coordinator.start()
 
     if settings.SIMULATOR_ENABLED:
         if settings.SIMULATOR_MATCH_ID == "demo":
@@ -97,9 +204,16 @@ async def lifespan(application: FastAPI):
         yield
     finally:
         await simulator.stop()
-        await commentary_coordinator.stop()
-        await event_publisher.close()
+        await active_coordinator.stop()
+        await active_publisher.close()
         await connection_manager.shutdown()
+        set_shared_quota_coordinator(None)
+        if redis_sync_client is not None:
+            try:
+                redis_sync_client.close()
+            except Exception:
+                pass
+        application.state.redis_sync_client = None
 
 
 app = FastAPI(
@@ -136,4 +250,25 @@ app.include_router(ws_router)
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/realtime/health")
+def realtime_health():
+    """Lightweight realtime readiness status without exposing credentials."""
+    publisher = getattr(app.state, "publisher", None)
+    simulator = getattr(app.state, "simulator", None)
+    is_redis = isinstance(publisher, RedisEventPublisher)
+    redis_connected = publisher.is_connected if is_redis else None
+    subscriber_running = publisher.is_subscriber_running if is_redis else None
+    healthy = (not is_redis) or bool(redis_connected and subscriber_running)
+
+    payload = {
+        "status": "ok" if healthy else "degraded",
+        "mode": "redis" if is_redis else "single_instance",
+        "redis_enabled": bool(settings.REDIS_ENABLED),
+        "redis_connected": redis_connected,
+        "subscriber_running": subscriber_running,
+        "simulator_running": bool(simulator and simulator.is_running),
+    }
+    return JSONResponse(status_code=200 if healthy else 503, content=payload)
 

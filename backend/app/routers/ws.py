@@ -14,6 +14,7 @@ from app.models.ball import Ball
 from app.models.match import Match
 from app.models.user import User
 from app.realtime.manager import ConnectionManager
+from app.realtime.redis_publisher import RedisEventPublisher
 from app.schemas.match import serialize_ws_ball_event
 
 logger = logging.getLogger(__name__)
@@ -226,17 +227,24 @@ async def realtime_stats(
     request: Request,
     _current_user: User = Depends(require_admin),
 ):
-    """Administrator-only runtime metrics for WebSocket and DB pool monitoring."""
+    """Administrator-only runtime metrics for WebSocket, Redis, and DB pool monitoring."""
     manager: ConnectionManager | None = getattr(
         request.app.state,
         "connection_manager",
         None,
     )
+    publisher = getattr(request.app.state, "publisher", None)
+    simulator = getattr(request.app.state, "simulator", None)
     active_connections = await manager.active_connection_count() if manager is not None else 0
     pool = engine.pool
+    redis_stats = publisher.stats() if isinstance(publisher, RedisEventPublisher) else None
     return {
         "server_pid": os.getpid(),
+        "realtime_mode": "redis" if redis_stats is not None else "single_instance",
         "active_websocket_connections": active_connections,
+        "simulator_running": bool(simulator and simulator.is_running),
+        "simulator_owner_id": simulator.owner_id if simulator is not None else None,
+        "redis": redis_stats,
         "db_pool_checked_out": pool.checkedout() if hasattr(pool, "checkedout") else None,
         "db_pool_size": pool.size() if hasattr(pool, "size") else None,
         "db_pool_overflow": pool.overflow() if hasattr(pool, "overflow") else None,

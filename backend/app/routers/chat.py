@@ -30,7 +30,11 @@ from app.services.moderation_service import (
     build_moderation_provider,
 )
 from app.services.prediction_service import MatchNotFoundError
-from app.services.rate_limiter import RateLimiter, RollingWindowRateLimiter
+from app.services.rate_limiter import (
+    RateLimiter,
+    RateLimiterUnavailableError,
+    RollingWindowRateLimiter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +49,8 @@ _default_rate_limiter = RollingWindowRateLimiter(
 )
 
 
-def get_chat_rate_limiter() -> RateLimiter:
-    return _default_rate_limiter
+def get_chat_rate_limiter(request: Request) -> RateLimiter:
+    return getattr(request.app.state, "chat_rate_limiter", _default_rate_limiter)
 
 
 def get_moderation_provider() -> ModerationProvider:
@@ -131,7 +135,13 @@ async def post_chat_message(
             detail="Match not found",
         )
 
-    decision = rate_limiter.check_and_record(user_id)
+    try:
+        decision = rate_limiter.check_and_record(user_id)
+    except RateLimiterUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
     if not decision.allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

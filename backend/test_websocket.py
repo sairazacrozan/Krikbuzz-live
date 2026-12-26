@@ -262,7 +262,9 @@ class LiveWebSocketServerTests(unittest.IsolatedAsyncioTestCase):
         self.port = _find_free_port()
         self.ws_base = f"ws://127.0.0.1:{self.port}/ws"
 
-        # Disable auto-simulator inside lifespan so tests control timing cleanly
+        # Disable auto-simulator and Redis inside lifespan for isolated single-instance tests
+        self.redis_patch = patch("app.main.settings.REDIS_ENABLED", False)
+        self.redis_patch.start()
         self.sim_patch = patch("app.main.settings.SIMULATOR_ENABLED", False)
         self.sim_patch.start()
 
@@ -288,6 +290,7 @@ class LiveWebSocketServerTests(unittest.IsolatedAsyncioTestCase):
         except TimeoutError:
             self.server_task.cancel()
         self.sim_patch.stop()
+        self.redis_patch.stop()
         app.dependency_overrides.clear()
         Base.metadata.drop_all(bind=self.engine)
         self.engine.dispose()

@@ -1,10 +1,13 @@
 import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import json
 import logging
-from typing import Callable
+from typing import Any, Callable
+import uuid
 
+from redis.exceptions import RedisError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -97,18 +100,54 @@ class AICommentaryCoordinator:
         client_factory: Callable[[], GeminiClient | None] | None = None,
         max_queue_size: int = 12,
         summary_cache_limit: int = 32,
+        redis_client: Any = None,
+        lock_key_prefix: str = "krikbuzz",
+        lock_ttl_seconds: int = 20,
+        startup_recovery_min_age_seconds: float = 0.0,
+        instance_id: str | None = None,
     ) -> None:
         self.publisher = publisher
         self.session_factory = session_factory
         self.client_factory = client_factory or (lambda: build_gemini_client(settings))
         self.max_queue_size = max(2, int(max_queue_size))
         self.summary_cache_limit = max(4, int(summary_cache_limit))
+        self.redis_client = redis_client
+        self.lock_key_prefix = (lock_key_prefix or "krikbuzz").strip().rstrip(":")
+        self.lock_ttl_seconds = max(5, int(lock_ttl_seconds))
+        self.startup_recovery_min_age_seconds = max(0.0, float(startup_recovery_min_age_seconds))
+        self.instance_id = instance_id or uuid.uuid4().hex
 
         self._queue: asyncio.Queue[_CommentaryJob] | None = None
         self._task: asyncio.Task[None] | None = None
         self._stop_event: asyncio.Event | None = None
         self._summary_cache: OrderedDict[tuple[str, int, int], dict] = OrderedDict()
         self.dropped_overflow_count = 0
+        self.skipped_locked_jobs = 0
+
+    def _ball_lock_key(self, match_id: str, seq: int) -> str:
+        return f"{self.lock_key_prefix}:ai:commentary:{match_id}:{seq}"
+
+    def _summary_lock_key(self, match_id: str, match_cycle_id: int, innings: int) -> str:
+        return f"{self.lock_key_prefix}:ai:summary:{match_id}:{match_cycle_id}:{innings}"
+
+    def _try_acquire_distributed_lock(self, key: str) -> bool:
+        if self.redis_client is None:
+            return True
+        try:
+            acquired = self.redis_client.set(
+                key,
+                self.instance_id,
+                nx=True,
+                ex=self.lock_ttl_seconds,
+            )
+            return bool(acquired)
+        except (RedisError, OSError, TimeoutError) as exc:
+            logger.warning(
+                "Skipping background AI job due to Redis lock error key=%s (%s)",
+                key,
+                type(exc).__name__,
+            )
+            return False
 
     @property
     def is_running(self) -> bool:
@@ -151,26 +190,66 @@ class AICommentaryCoordinator:
             )
             db.commit()
 
-    def recover_unfinished_commentary_sync(self, batch_limit: int = 25) -> int:
-        """Finalize stale 'pending' balls from prior runs cleanly to 'fallback'."""
+    def recover_unfinished_commentary_sync(
+        self,
+        batch_limit: int = 25,
+        min_age_seconds: float | None = None,
+    ) -> int:
+        """Finalize stale 'pending' balls cleanly to 'fallback' without clobbering active workers."""
+        effective_min_age = (
+            self.startup_recovery_min_age_seconds
+            if min_age_seconds is None
+            else max(0.0, float(min_age_seconds))
+        )
+        now_utc = datetime.now(timezone.utc)
+        limit_rows = max(1, int(batch_limit))
+        fetch_limit = limit_rows * 2 if effective_min_age > 0 else limit_rows
+
         with self.session_factory() as db:
             pending_rows = db.execute(
                 select(Ball, Match)
                 .join(Match, Match.id == Ball.match_id)
                 .where(Ball.commentary_source == "pending")
                 .order_by(Ball.seq.desc())
-                .limit(max(1, int(batch_limit)))
+                .limit(fetch_limit)
             ).all()
             if not pending_rows:
                 return 0
+
+            recovered = 0
             for ball, match in pending_rows:
-                if not ball.commentary:
-                    ball.commentary = generate_factual_ball_commentary(
-                        snapshot_ball_for_commentary(ball, match)
+                if recovered >= limit_rows:
+                    break
+                if effective_min_age > 0 and ball.created_at is not None:
+                    created = (
+                        ball.created_at
+                        if ball.created_at.tzinfo is not None
+                        else ball.created_at.replace(tzinfo=timezone.utc)
                     )
-                ball.commentary_source = "fallback"
+                    if (now_utc - created).total_seconds() < effective_min_age:
+                        continue
+
+                if self.redis_client is not None:
+                    lock_key = self._ball_lock_key(ball.match_id, ball.seq)
+                    if not self._try_acquire_distributed_lock(lock_key):
+                        continue
+
+                factual = ball.commentary or generate_factual_ball_commentary(
+                    snapshot_ball_for_commentary(ball, match)
+                )
+                res = db.execute(
+                    update(Ball)
+                    .where(
+                        Ball.match_id == ball.match_id,
+                        Ball.seq == ball.seq,
+                        Ball.commentary_source == "pending",
+                    )
+                    .values(commentary=factual, commentary_source="fallback")
+                )
+                if res.rowcount and res.rowcount > 0:
+                    recovered += int(res.rowcount)
             db.commit()
-            return len(pending_rows)
+            return recovered
 
     def enqueue_delivery(self, result) -> bool:
         """Non-blocking enqueue after commit; preserves summary jobs on overflow."""
@@ -289,42 +368,57 @@ class AICommentaryCoordinator:
         return summary_text, source, context
 
     async def _process_job(self, job: _CommentaryJob) -> None:
-        client = self.client_factory()
-        commentary, source = await asyncio.to_thread(
-            generate_ball_commentary,
-            job.ball_snapshot,
-            client,
+        ball_lock_ok = await asyncio.to_thread(
+            self._try_acquire_distributed_lock,
+            self._ball_lock_key(job.match_id, job.seq),
         )
-        updated = True
-        try:
-            updated = await asyncio.to_thread(
-                self._persist_ball_commentary_sync,
-                job.match_id,
-                job.seq,
-                commentary,
-                source,
-            )
-        except Exception:
-            logger.warning(
-                "Failed persisting ball commentary for match_id=%s seq=%s",
-                job.match_id,
-                job.seq,
-            )
+        client = self.client_factory()
 
-        if updated:
-            await self.publisher.publish_event(
-                job.match_id,
-                {
-                    "type": "commentary_update",
-                    "match_id": job.match_id,
-                    "seq": job.seq,
-                    "commentary": commentary,
-                    "source": source,
-                },
+        if ball_lock_ok:
+            commentary, source = await asyncio.to_thread(
+                generate_ball_commentary,
+                job.ball_snapshot,
+                client,
             )
+            updated = True
+            try:
+                updated = await asyncio.to_thread(
+                    self._persist_ball_commentary_sync,
+                    job.match_id,
+                    job.seq,
+                    commentary,
+                    source,
+                )
+            except Exception:
+                logger.warning(
+                    "Failed persisting ball commentary for match_id=%s seq=%s",
+                    job.match_id,
+                    job.seq,
+                )
+
+            if updated:
+                await self.publisher.publish_event(
+                    job.match_id,
+                    {
+                        "type": "commentary_update",
+                        "match_id": job.match_id,
+                        "seq": job.seq,
+                        "commentary": commentary,
+                        "source": source,
+                    },
+                )
+        else:
+            self.skipped_locked_jobs += 1
 
         if job.summary_scope is not None:
             cycle_id, innings = job.summary_scope
+            summary_lock_ok = await asyncio.to_thread(
+                self._try_acquire_distributed_lock,
+                self._summary_lock_key(job.match_id, cycle_id, innings),
+            )
+            if not summary_lock_ok:
+                self.skipped_locked_jobs += 1
+                return
             try:
                 summary_text, summary_src, context = await asyncio.to_thread(
                     self._build_and_summarize_innings_sync,

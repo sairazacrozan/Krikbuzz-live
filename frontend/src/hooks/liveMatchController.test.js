@@ -168,6 +168,11 @@ test('initial REST-to-WebSocket handoff, heartbeat, malformed event, and duplica
     assert.equal(controller.getContiguousSeq(), 5)
     assert.equal(latestState.match.runs, 15)
 
+    // Backend sync_required (e.g. Redis reconnect recovery) increments replaySyncCount
+    const prevReplaySyncCount = latestState.replaySyncCount
+    sockets[0].receive({ type: 'sync_required', match_id: 'demo', reason: 'redis_reconnect' })
+    assert.equal(latestState.replaySyncCount, prevReplaySyncCount + 1)
+
     controller.dispose()
 })
 

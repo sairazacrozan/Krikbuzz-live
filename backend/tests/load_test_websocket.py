@@ -256,6 +256,7 @@ async def _connect_client(
     connect_timeout: float,
 ) -> ClientRecorder:
     rec = ClientRecorder(client_id=client_id, since_seq=since_seq)
+    rec.ws_base = ws_base
     uri = f"{ws_base}/ws?matchId={match_id}&since={since_seq}"
     try:
         rec.ws = await asyncio.wait_for(websockets.connect(uri), timeout=connect_timeout)
@@ -297,8 +298,11 @@ def _read_server_stats(http_url: str, admin_token: str | None) -> dict[str, Any]
 
 
 async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
-    http_url = args.url.rstrip("/")
-    ws_base = _derive_ws_base(http_url, args.ws_url)
+    raw_urls = [u.strip().rstrip("/") for u in (args.urls or "").split(",") if u.strip()]
+    http_urls = raw_urls or [args.url.rstrip("/")]
+    http_url = http_urls[0]
+    ws_bases = [_derive_ws_base(u, args.ws_url if len(http_urls) == 1 else None) for u in http_urls]
+    ws_base = ws_bases[0]
     match_id = args.match_id
     admin_token = args.admin_token
     backend_pid = args.backend_pid
@@ -395,9 +399,8 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
 
         baseline_seq = int(target["latest_seq"])
         server_stats_before = await asyncio.to_thread(_read_server_stats, http_url, admin_token)
-        if backend_pid is None or args.isolated_server:
-            if server_stats_before.get("server_pid"):
-                backend_pid = int(server_stats_before["server_pid"])
+        if server_stats_before.get("server_pid"):
+            backend_pid = int(server_stats_before["server_pid"])
         proc_before = _sample_windows_process(backend_pid)
         pg_before = await asyncio.to_thread(_query_pg_activity_count) if args.isolated_server else None
 
@@ -406,7 +409,13 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
         # =====================================================================
         clients = await asyncio.gather(
             *[
-                _connect_client(i, ws_base, match_id, baseline_seq, args.connect_timeout)
+                _connect_client(
+                    i,
+                    ws_bases[i % len(ws_bases)],
+                    match_id,
+                    baseline_seq,
+                    args.connect_timeout,
+                )
                 for i in range(args.clients)
             ]
         )
@@ -498,7 +507,7 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
             *[
                 _connect_client(
                     c.client_id,
-                    ws_base,
+                    getattr(c, "ws_base", ws_base),
                     match_id,
                     reconnect_cursors[c.client_id],
                     args.connect_timeout,
@@ -622,7 +631,9 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "config": {
                 "url": http_url,
+                "urls": http_urls,
                 "ws_base": ws_base,
+                "ws_bases": ws_bases,
                 "match_id": match_id,
                 "isolated_server": args.isolated_server,
                 "clients": args.clients,
@@ -704,6 +715,11 @@ async def run_load_suite(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Krikbuzz Live WebSocket 50-client load & reliability test")
     parser.add_argument("--url", default="http://127.0.0.1:8000", help="Backend HTTP base URL")
+    parser.add_argument(
+        "--urls",
+        default=None,
+        help="Comma-separated backend HTTP URLs for multi-instance fanout load test (e.g. http://127.0.0.1:8001,http://127.0.0.1:8002)",
+    )
     parser.add_argument("--ws-url", default=None, help="Optional explicit WebSocket base URL")
     parser.add_argument("--match-id", default="demo", help="Target match ID")
     parser.add_argument("--clients", type=int, default=50, help="Concurrent WebSocket clients (default: 50)")

@@ -27,7 +27,11 @@ from app.services.gemini_client import (
     build_gemini_client,
 )
 from app.services.prediction_service import MatchNotFoundError
-from app.services.rate_limiter import RateLimiter, RollingWindowRateLimiter
+from app.services.rate_limiter import (
+    RateLimiter,
+    RateLimiterUnavailableError,
+    RollingWindowRateLimiter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +41,13 @@ router = APIRouter(
 )
 
 _ask_rate_limiter = RollingWindowRateLimiter(
-    max_attempts=10,
-    window_seconds=30.0,
+    max_attempts=settings.ASK_RATE_LIMIT_MAX_ATTEMPTS,
+    window_seconds=settings.ASK_RATE_LIMIT_WINDOW_SECONDS,
 )
 
 
-def get_ask_rate_limiter() -> RateLimiter:
-    return _ask_rate_limiter
+def get_ask_rate_limiter(request: Request) -> RateLimiter:
+    return getattr(request.app.state, "ask_rate_limiter", _ask_rate_limiter)
 
 
 def get_ai_gemini_client() -> GeminiClient | None:
@@ -83,7 +87,13 @@ async def ask_the_match(
     db.rollback()
     db.close()
 
-    decision = rate_limiter.check_and_record(user_id)
+    try:
+        decision = rate_limiter.check_and_record(user_id)
+    except RateLimiterUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
     if not decision.allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

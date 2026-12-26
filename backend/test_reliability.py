@@ -114,7 +114,7 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
         event_publisher._pending.clear()
 
         port = _find_free_port()
-        with patch("app.main.settings.SIMULATOR_ENABLED", False):
+        with patch("app.main.settings.SIMULATOR_ENABLED", False), patch("app.main.settings.REDIS_ENABLED", False):
             server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
             srv_task = asyncio.create_task(server.serve())
             while not server.started:
@@ -207,7 +207,7 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
             token = create_access_token(adm.id)
 
         port = _find_free_port()
-        with patch("app.main.settings.SIMULATOR_ENABLED", False):
+        with patch("app.main.settings.SIMULATOR_ENABLED", False), patch("app.main.settings.REDIS_ENABLED", False):
             server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
             srv_task = asyncio.create_task(server.serve())
             while not server.started:

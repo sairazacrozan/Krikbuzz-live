@@ -48,6 +48,9 @@ class InMemoryEventPublisher(EventPublisher):
         self._pending: dict[str, dict[int, dict[str, Any]]] = {}
         self._flush_tasks: dict[str, asyncio.Task[None]] = {}
 
+    def get_last_published_seq(self, match_id: str) -> int | None:
+        return self._last_published_seq.get(match_id)
+
     async def publish_delivery(self, match_id: str, event: dict[str, Any]) -> None:
         seq = int(event["seq"])
         ready_to_broadcast: list[dict[str, Any]] = []

@@ -202,6 +202,18 @@ export function createLiveMatchController({
             return
         }
 
+        if (normalized.kind === 'sync_required') {
+            const expectedMatchId = state.match?.id || matchId
+            if (normalized.match_id && normalized.match_id !== expectedMatchId) {
+                return
+            }
+            state.replaySyncCount += 1
+            state.lastSyncedAt = nowFn()
+            emit()
+            void refreshMatchSnapshot()
+            return
+        }
+
         if (normalized.kind === 'chat_message') {
             const expectedMatchId = state.match?.id || matchId
             if (normalized.match_id !== expectedMatchId) {

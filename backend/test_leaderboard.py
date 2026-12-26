@@ -350,6 +350,8 @@ class LiveLeaderboardWebSocketTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_db] = override_get_db
         event_publisher._last_published_seq.clear()
         event_publisher._pending.clear()
+        self.redis_patch = patch("app.main.settings.REDIS_ENABLED", False)
+        self.redis_patch.start()
         self.sim_patch = patch("app.main.settings.SIMULATOR_ENABLED", False)
         self.sim_patch.start()
 
@@ -392,6 +394,7 @@ class LiveLeaderboardWebSocketTests(unittest.IsolatedAsyncioTestCase):
         except TimeoutError:
             self.server_task.cancel()
         self.sim_patch.stop()
+        self.redis_patch.stop()
         event_publisher._last_published_seq.clear()
         event_publisher._pending.clear()
         app.dependency_overrides.clear()

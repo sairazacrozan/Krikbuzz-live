@@ -1,0 +1,266 @@
+{
+  "timestamp_utc": "2026-12-26T07:11:16.087859+00:00",
+  "config": {
+    "url": "http://127.0.0.1:8001",
+    "urls": [
+      "http://127.0.0.1:8001",
+      "http://127.0.0.1:8002"
+    ],
+    "ws_base": "ws://127.0.0.1:8001",
+    "ws_bases": [
+      "ws://127.0.0.1:8001",
+      "ws://127.0.0.1:8002"
+    ],
+    "match_id": "dist_d723fee0ee",
+    "isolated_server": false,
+    "clients": 50,
+    "expected_deliveries": 20,
+    "reconnect_clients": 10,
+    "reconnect_deliveries": 10
+  },
+  "load_test": {
+    "total_connected_clients": 50,
+    "successful_connections": 50,
+    "failed_connections": 0,
+    "deliveries_generated": 20,
+    "expected_messages_received": 1000,
+    "actual_messages_received": 1000,
+    "delivery_success_percentage": 100.0,
+    "identical_sequences_across_clients": true,
+    "duplicate_count": 0,
+    "missing_delivery_count": 0,
+    "out_of_order_delivery_count": 0,
+    "commit_to_receive_latency": {
+      "count": 984,
+      "min_ms": 0.887,
+      "avg_ms": 6.28,
+      "median_ms": 5.637,
+      "p95_ms": 11.975,
+      "p99_ms": 12.882,
+      "max_ms": 60.623,
+      "exceeding_1000ms": 0
+    },
+    "inter_delivery_interval_ms": {
+      "count": 19,
+      "min_ms": 1781.823,
+      "avg_ms": 1995.59,
+      "median_ms": 1999.514,
+      "p95_ms": 2133.508,
+      "p99_ms": 2160.178,
+      "max_ms": 2166.845,
+      "exceeding_1000ms": 19
+    }
+  },
+  "reconnection_test": {
+    "disconnected_clients": 10,
+    "remaining_live_clients": 40,
+    "reconnected_ok": 10,
+    "reconnection_success_rate": 100.0,
+    "replayed_and_live_counts_per_client": [
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12,
+      12
+    ],
+    "duplicate_count": 0,
+    "missing_delivery_count": 0,
+    "out_of_order_delivery_count": 0
+  },
+  "concurrent_simulation_test": {
+    "skipped": false,
+    "manual_deliveries_triggered": 5,
+    "manual_seqs": [
+      34,
+      36,
+      37,
+      39,
+      40
+    ],
+    "all_clients_received_manual_in_order": true,
+    "db_latest_seq": 41,
+    "http_request_to_all_clients_receive_ms": {
+      "count": 5,
+      "min_ms": 516.971,
+      "avg_ms": 547.293,
+      "median_ms": 527.007,
+      "p95_ms": 615.285,
+      "p99_ms": 630.754,
+      "max_ms": 634.621,
+      "exceeding_1000ms": 0
+    }
+  },
+  "resources": {
+    "backend_cpu_percent_during_load": 0.0,
+    "process_before": {
+      "available": true,
+      "pid": 17960,
+      "cpu_seconds": 0.0156,
+      "working_set_mb": 4.05,
+      "private_mb": 0.8,
+      "sampled_at": 825.7034445
+    },
+    "process_peak_load": {
+      "available": true,
+      "pid": 17960,
+      "cpu_seconds": 0.0156,
+      "working_set_mb": 4.04,
+      "private_mb": 0.78,
+      "sampled_at": 865.3699508
+    },
+    "process_after_disconnect": {
+      "available": true,
+      "pid": 17960,
+      "cpu_seconds": 0.0156,
+      "working_set_mb": 4.04,
+      "private_mb": 0.78,
+      "sampled_at": 896.269669
+    },
+    "server_stats_before": {
+      "available": true,
+      "server_pid": 14052,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "d3ae162f17a5446792d2a131f797112f",
+      "redis": {
+        "instance_id": "05b641bf28e94c1bb3c07bbd07526690",
+        "redis_target": "redis://127.0.0.1:64315",
+        "channel_prefix": "bench_5e39152e",
+        "connected": true,
+        "subscriber_running": true,
+        "published_events": 1,
+        "received_events": 0,
+        "ignored_self_events": 1,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": -3
+    },
+    "server_stats_peak_load": {
+      "available": true,
+      "server_pid": 14052,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 25,
+      "simulator_running": true,
+      "simulator_owner_id": "d3ae162f17a5446792d2a131f797112f",
+      "redis": {
+        "instance_id": "05b641bf28e94c1bb3c07bbd07526690",
+        "redis_target": "redis://127.0.0.1:64315",
+        "channel_prefix": "bench_5e39152e",
+        "connected": true,
+        "subscriber_running": true,
+        "published_events": 42,
+        "received_events": 0,
+        "ignored_self_events": 42,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "server_stats_after_disconnect": {
+      "available": true,
+      "server_pid": 14052,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "d3ae162f17a5446792d2a131f797112f",
+      "redis": {
+        "instance_id": "05b641bf28e94c1bb3c07bbd07526690",
+        "redis_target": "redis://127.0.0.1:64315",
+        "channel_prefix": "bench_5e39152e",
+        "connected": true,
+        "subscriber_running": true,
+        "published_events": 82,
+        "received_events": 0,
+        "ignored_self_events": 82,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "pg_stat_activity_connections": "not_measured (external server)"
+  },
+  "distributed_verification": {
+    "redis_backend": "FakeRespRedisServer (local RESP2 TCP test double \u2014 not real Redis/Upstash)",
+    "database_backend": "PostgreSQL",
+    "instance_a_port": 8001,
+    "instance_b_port": 8002,
+    "client_distribution": "25 on 8001, 25 on 8002",
+    "instance_a_stats_pre_failover": {
+      "server_pid": 14052,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "d3ae162f17a5446792d2a131f797112f",
+      "redis": {
+        "instance_id": "05b641bf28e94c1bb3c07bbd07526690",
+        "redis_target": "redis://127.0.0.1:64315",
+        "channel_prefix": "bench_5e39152e",
+        "connected": true,
+        "subscriber_running": true,
+        "published_events": 82,
+        "received_events": 0,
+        "ignored_self_events": 82,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "instance_b_stats_pre_failover": {
+      "server_pid": 16072,
+      "realtime_mode": "redis",
+      "active_websocket_connections": 0,
+      "simulator_running": true,
+      "simulator_owner_id": "b04e860338f3474d86fbf5f0a982d247",
+      "redis": {
+        "instance_id": "dde65572c7684d98b633eeeb82a1ab13",
+        "redis_target": "redis://127.0.0.1:64315",
+        "channel_prefix": "bench_5e39152e",
+        "connected": true,
+        "subscriber_running": true,
+        "published_events": 0,
+        "received_events": 82,
+        "ignored_self_events": 0,
+        "reconnect_count": 0,
+        "publish_errors": 0,
+        "recovered_balls": 0
+      },
+      "db_pool_checked_out": 1,
+      "db_pool_size": 5,
+      "db_pool_overflow": 0
+    },
+    "failover_verification": {
+      "failover_deliveries_observed": [
+        42,
+        43
+      ],
+      "strictly_increasing_past_prev_seq": true,
+      "instance_b_health": {
+        "status": "ok",
+        "mode": "redis",
+        "redis_enabled": true,
+        "redis_connected": true,
+        "subscriber_running": true,
+        "simulator_running": true
+      }
+    }
+  }
+}

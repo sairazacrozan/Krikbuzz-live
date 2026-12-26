@@ -27,11 +27,47 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str | None = None
     CHAT_RATE_LIMIT_MAX_ATTEMPTS: int = 5
     CHAT_RATE_LIMIT_WINDOW_SECONDS: float = 10.0
+    ASK_RATE_LIMIT_MAX_ATTEMPTS: int = 10
+    ASK_RATE_LIMIT_WINDOW_SECONDS: float = 30.0
+    GEMINI_DISTRIBUTED_BACKGROUND_RPM: int = 12
+    REDIS_COMMENTARY_LOCK_TTL_SECONDS: int = 20
+
+    REDIS_ENABLED: bool = False
+    REDIS_URL: str | None = None
+    REDIS_CHANNEL_PREFIX: str = "krikbuzz"
+    REDIS_SOCKET_TIMEOUT_SECONDS: float = 5.0
+    REDIS_CONNECT_TIMEOUT_SECONDS: float = 5.0
+    REDIS_RECONNECT_INITIAL_SECONDS: float = 0.5
+    REDIS_RECONNECT_MAX_SECONDS: float = 10.0
+    REDIS_PUBLISH_TIMEOUT_SECONDS: float = 0.8
+    REDIS_CATCHUP_INTERVAL_SECONDS: float = 5.0
+    REDIS_TLS_CERT_REQS: str = "required"
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8"
     )
+
+    @property
+    def normalized_redis_url(self) -> str | None:
+        raw = (self.REDIS_URL or "").strip()
+        return raw or None
+
+    def validate_redis_configuration(self) -> str | None:
+        """Return configured Redis URL when enabled; fail fast if misconfigured."""
+        if not self.REDIS_ENABLED:
+            return None
+        url = self.normalized_redis_url
+        if not url:
+            raise RuntimeError(
+                "REDIS_ENABLED=true requires REDIS_URL to be configured. "
+                "Refusing to silently downgrade to single-instance in-memory mode."
+            )
+        if not (url.startswith("redis://") or url.startswith("rediss://")):
+            raise RuntimeError(
+                "REDIS_URL must use the redis:// or rediss:// protocol."
+            )
+        return url
 
     @property
     def allowed_origins(self) -> list[str]:

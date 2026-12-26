@@ -5,8 +5,12 @@ import logging
 import re
 import threading
 import time
+from typing import Any
 import urllib.error
 import urllib.request
+import uuid
+
+from redis.exceptions import RedisError
 
 from app.config import Settings, settings as default_settings
 
@@ -180,11 +184,145 @@ class SharedGeminiQuotaCoordinator:
             self._cooldown_until = 0.0
 
 
-_shared_quota_coordinator = SharedGeminiQuotaCoordinator()
+_BG_RPM_LUA = """
+local t = redis.call('TIME')
+local now_ms = (tonumber(t[1]) * 1000) + math.floor(tonumber(t[2]) / 1000)
+local limit = tonumber(ARGV[1])
+local cooldown_key = KEYS[2]
+local hp_key = KEYS[3]
+local bg_key = KEYS[1]
+
+if redis.call('EXISTS', cooldown_key) == 1 then
+    return 0
+end
+
+local hp_val = tonumber(redis.call('GET', hp_key) or '0')
+if hp_val > 0 then
+    return 0
+end
+
+local cutoff = now_ms - 60000
+redis.call('ZREMRANGEBYSCORE', bg_key, '-inf', cutoff)
+local used = redis.call('ZCARD', bg_key)
+if used >= limit then
+    return 0
+end
+
+redis.call('ZADD', bg_key, now_ms, tostring(now_ms) .. ':' .. ARGV[2])
+redis.call('PEXPIRE', bg_key, 65000)
+return 1
+"""
+
+
+class RedisDistributedQuotaCoordinator(SharedGeminiQuotaCoordinator):
+    """Coordinates shared Gemini API quota across multiple backend instances."""
+
+    def __init__(
+        self,
+        redis_client: Any,
+        *,
+        key_prefix: str = "krikbuzz",
+        max_concurrent: int = 4,
+        background_rpm_limit: int = 12,
+        cooldown_seconds: float = 20.0,
+    ) -> None:
+        super().__init__(
+            max_concurrent=max_concurrent,
+            background_rpm_limit=background_rpm_limit,
+            cooldown_seconds=cooldown_seconds,
+        )
+        self.redis_client = redis_client
+        self.key_prefix = (key_prefix or "krikbuzz").strip().rstrip(":")
+        self._bg_script = redis_client.register_script(_BG_RPM_LUA)
+
+    @property
+    def _hp_key(self) -> str:
+        return f"{self.key_prefix}:ai:hp_inflight"
+
+    @property
+    def _bg_key(self) -> str:
+        return f"{self.key_prefix}:ai:bg_rpm"
+
+    @property
+    def _cooldown_key(self) -> str:
+        return f"{self.key_prefix}:ai:cooldown_until"
+
+    def try_enter(self, *, high_priority: bool) -> bool:
+        if high_priority:
+            try:
+                pipe = self.redis_client.pipeline()
+                pipe.incr(self._hp_key)
+                pipe.expire(self._hp_key, 30)
+                pipe.execute()
+            except (RedisError, OSError, TimeoutError):
+                pass
+            entered = super().try_enter(high_priority=True)
+            if not entered:
+                self._decrement_hp_best_effort()
+            return entered
+
+        with self._lock:
+            now = time.monotonic()
+            if now < self._cooldown_until or self._high_priority_inflight > 0:
+                return False
+
+        try:
+            nonce = uuid.uuid4().hex[:12]
+            allowed = self._bg_script(
+                keys=[self._bg_key, self._cooldown_key, self._hp_key],
+                args=[self.background_rpm_limit, nonce],
+            )
+            if int(allowed) != 1:
+                return False
+        except (RedisError, OSError, TimeoutError, TypeError, ValueError):
+            # Conservative fallback: yield background commentary when Redis quota check fails
+            return False
+
+        acquired = self._semaphore.acquire(blocking=False)
+        if not acquired:
+            return False
+        return True
+
+    def _decrement_hp_best_effort(self) -> None:
+        try:
+            val = int(self.redis_client.decr(self._hp_key))
+            if val <= 0:
+                self.redis_client.delete(self._hp_key)
+        except (RedisError, OSError, TimeoutError, TypeError, ValueError):
+            pass
+
+    def exit(self, *, high_priority: bool, rate_limited: bool = False) -> None:
+        if rate_limited:
+            try:
+                ttl_secs = max(2, int(round(self.cooldown_seconds)))
+                self.redis_client.set(self._cooldown_key, "1", ex=ttl_secs)
+            except (RedisError, OSError, TimeoutError):
+                pass
+        if high_priority:
+            self._decrement_hp_best_effort()
+        super().exit(high_priority=high_priority, rate_limited=rate_limited)
+
+    def in_cooldown(self) -> bool:
+        if super().in_cooldown():
+            return True
+        try:
+            return bool(self.redis_client.exists(self._cooldown_key))
+        except (RedisError, OSError, TimeoutError):
+            return False
+
+
+_default_quota_coordinator = SharedGeminiQuotaCoordinator()
+_shared_quota_coordinator: SharedGeminiQuotaCoordinator = _default_quota_coordinator
 
 
 def get_shared_quota_coordinator() -> SharedGeminiQuotaCoordinator:
     return _shared_quota_coordinator
+
+
+def set_shared_quota_coordinator(coordinator: SharedGeminiQuotaCoordinator | None) -> None:
+    """Install or restore the process-wide Gemini quota coordinator."""
+    global _shared_quota_coordinator
+    _shared_quota_coordinator = coordinator or _default_quota_coordinator
 
 
 class GeminiClient:
