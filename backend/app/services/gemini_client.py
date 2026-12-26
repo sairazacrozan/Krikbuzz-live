@@ -104,11 +104,13 @@ class SharedGeminiQuotaCoordinator:
         self,
         max_concurrent: int = 4,
         background_rpm_limit: int = 12,
+        background_rpd_limit: int = 0,
         cooldown_seconds: float = 20.0,
         daily_cooldown_seconds: float = 300.0,
     ) -> None:
         self.max_concurrent = max(1, int(max_concurrent))
         self.background_rpm_limit = max(1, int(background_rpm_limit))
+        self.background_rpd_limit = max(0, int(background_rpd_limit))
         self.cooldown_seconds = max(2.0, float(cooldown_seconds))
         self.daily_cooldown_seconds = max(self.cooldown_seconds, float(daily_cooldown_seconds))
 
@@ -116,6 +118,7 @@ class SharedGeminiQuotaCoordinator:
         self._lock = threading.Lock()
         self._high_priority_inflight = 0
         self._background_timestamps: deque[float] = deque()
+        self._background_daily_timestamps: deque[float] = deque()
         self._cooldown_until = 0.0
 
     def try_enter(self, *, high_priority: bool) -> bool:
@@ -127,6 +130,10 @@ class SharedGeminiQuotaCoordinator:
             while self._background_timestamps and self._background_timestamps[0] <= cutoff:
                 self._background_timestamps.popleft()
 
+            daily_cutoff = now - 86400.0
+            while self._background_daily_timestamps and self._background_daily_timestamps[0] <= daily_cutoff:
+                self._background_daily_timestamps.popleft()
+
             if high_priority:
                 self._high_priority_inflight += 1
             else:
@@ -136,7 +143,14 @@ class SharedGeminiQuotaCoordinator:
                     return False
                 if len(self._background_timestamps) >= self.background_rpm_limit:
                     return False
+                if (
+                    self.background_rpd_limit > 0
+                    and len(self._background_daily_timestamps) >= self.background_rpd_limit
+                ):
+                    return False
                 self._background_timestamps.append(now)
+                if self.background_rpd_limit > 0:
+                    self._background_daily_timestamps.append(now)
 
         if high_priority:
             acquired = self._semaphore.acquire(timeout=10.0)
@@ -180,9 +194,14 @@ class SharedGeminiQuotaCoordinator:
             cutoff = now - 60.0
             while self._background_timestamps and self._background_timestamps[0] <= cutoff:
                 self._background_timestamps.popleft()
+            daily_cutoff = now - 86400.0
+            while self._background_daily_timestamps and self._background_daily_timestamps[0] <= daily_cutoff:
+                self._background_daily_timestamps.popleft()
             return {
                 "high_priority_inflight": self._high_priority_inflight,
                 "background_calls_last_60s": len(self._background_timestamps),
+                "background_calls_last_24h": len(self._background_daily_timestamps),
+                "background_rpd_limit": self.background_rpd_limit,
                 "cooldown_remaining_s": max(0.0, round(self._cooldown_until - now, 2)),
             }
 
@@ -190,6 +209,7 @@ class SharedGeminiQuotaCoordinator:
         with self._lock:
             self._high_priority_inflight = 0
             self._background_timestamps.clear()
+            self._background_daily_timestamps.clear()
             self._cooldown_until = 0.0
 
 
@@ -690,12 +710,16 @@ class OpenAICompatibleJsonClient:
 
 _GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 _DEFAULT_GROQ_COMMENTARY_MODEL = "llama-3.1-8b-instant"
-_commentary_quota_coordinator = SharedGeminiQuotaCoordinator(
-    max_concurrent=4,
-    background_rpm_limit=28,
-    cooldown_seconds=15.0,
-    daily_cooldown_seconds=180.0,
-)
+
+
+def _build_commentary_quota(app_settings: Settings) -> SharedGeminiQuotaCoordinator:
+    return SharedGeminiQuotaCoordinator(
+        max_concurrent=4,
+        background_rpm_limit=max(1, int(app_settings.COMMENTARY_RPM_LIMIT)),
+        background_rpd_limit=max(0, int(app_settings.COMMENTARY_DAILY_LIMIT)),
+        cooldown_seconds=15.0,
+        daily_cooldown_seconds=300.0,
+    )
 
 
 def build_commentary_client(
@@ -703,6 +727,9 @@ def build_commentary_client(
 ) -> GeminiClient | OpenAICompatibleJsonClient | None:
     """Create the configured AI commentary provider client (Gemini, Groq, or OpenAI-compatible)."""
     provider = (app_settings.COMMENTARY_PROVIDER or "gemini").strip().lower()
+    mode = (app_settings.COMMENTARY_MODE or "all").strip().lower()
+    if mode == "off":
+        return None
     timeout_s = float(app_settings.COMMENTARY_TIMEOUT_SECONDS)
 
     if provider == "gemini":
@@ -712,6 +739,7 @@ def build_commentary_client(
                 api_key=explicit_key,
                 model=resolve_gemini_model(app_settings.COMMENTARY_MODEL or app_settings.MODERATION_MODEL),
                 timeout_seconds=timeout_s,
+                quota_coordinator=_build_commentary_quota(app_settings),
             )
         client = build_gemini_client(app_settings)
         if client is not None and (app_settings.COMMENTARY_MODEL or "").strip():
@@ -719,6 +747,7 @@ def build_commentary_client(
                 api_key=client.api_key,
                 model=resolve_gemini_model(app_settings.COMMENTARY_MODEL),
                 timeout_seconds=timeout_s,
+                quota_coordinator=client.quota,
             )
         return client
 
@@ -732,7 +761,7 @@ def build_commentary_client(
             model=model,
             api_key=api_key,
             timeout_seconds=timeout_s,
-            quota_coordinator=_commentary_quota_coordinator,
+            quota_coordinator=_build_commentary_quota(app_settings),
             provider_label="groq",
         )
 
@@ -748,7 +777,7 @@ def build_commentary_client(
             model=model,
             api_key=api_key,
             timeout_seconds=timeout_s,
-            quota_coordinator=_commentary_quota_coordinator,
+            quota_coordinator=_build_commentary_quota(app_settings),
             provider_label="openai_compatible",
         )
 

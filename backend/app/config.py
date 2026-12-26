@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     COMMENTARY_MODEL: str = ""
     COMMENTARY_BASE_URL: str = ""
     COMMENTARY_TIMEOUT_SECONDS: float = 8.0
+    COMMENTARY_MODE: str = "all"
+    COMMENTARY_RPM_LIMIT: int = 8
+    COMMENTARY_DAILY_LIMIT: int = 0
     GROQ_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
     CHAT_RATE_LIMIT_MAX_ATTEMPTS: int = 5

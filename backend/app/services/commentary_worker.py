@@ -22,6 +22,7 @@ from app.services.ai_cricket_service import (
     generate_ball_commentary,
     generate_factual_ball_commentary,
     generate_innings_summary_text,
+    is_key_commentary_moment,
     snapshot_ball_for_commentary,
 )
 from app.services.gemini_client import (
@@ -382,7 +383,9 @@ class AICommentaryCoordinator:
         client = self.client_factory()
 
         if ball_lock_ok:
-            if not settings.AI_BALL_COMMENTARY_ENABLED:
+            if not settings.AI_BALL_COMMENTARY_ENABLED or not is_key_commentary_moment(
+                job.ball_snapshot, settings.COMMENTARY_MODE
+            ):
                 commentary = generate_factual_ball_commentary(job.ball_snapshot)
                 source = "fallback"
             else:

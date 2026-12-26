@@ -79,10 +79,53 @@ def snapshot_ball_for_commentary(ball: Ball, match: Match) -> dict:
     }
 
 
+_FACTUAL_DOT_LINES = (
+    "dot ball, disciplined bowling",
+    "dot ball, beaten outside off",
+    "dot ball, defended solidly back to the bowler",
+)
+_FACTUAL_FOUR_LINES = (
+    "FOUR! Timed crisply to the boundary",
+    "FOUR! Cracked cleanly through the gap",
+    "FOUR! Pierces the infield and races to the rope",
+)
+_FACTUAL_SIX_LINES = (
+    "SIX! Launched cleanly over the ropes",
+    "SIX! High and handsome into the stands",
+    "SIX! Muscular strike sailing all the way",
+)
+
+
+def is_key_commentary_moment(snap: dict, mode: str = "all") -> bool:
+    """Return True if a delivery qualifies for live AI commentary under COMMENTARY_MODE."""
+    normalized = (mode or "all").strip().lower()
+    if normalized == "off":
+        return False
+    if normalized == "major_moments":
+        return bool(
+            snap.get("is_wicket")
+            or int(snap.get("runs_off_bat") or 0) == 6
+            or snap.get("match_result")
+        )
+    if normalized == "key_moments":
+        return bool(
+            snap.get("is_wicket")
+            or int(snap.get("runs_off_bat") or 0) in (4, 6)
+            or snap.get("match_result")
+        )
+    return True
+
+
 def generate_factual_ball_commentary(snap: dict) -> str:
-    """Deterministic factual commentary used when Gemini quota is exhausted or offline."""
+    """Deterministic fact-grounded commentary used when live AI quota is conserved or offline."""
     matchup = f"{snap['bowler']} to {snap['batter']}"
     score_tag = f"({snap['score_runs']}/{snap['score_wickets']}, {snap['score_overs']} ov)"
+    chase_note = ""
+    if snap.get("innings") == 2 and snap.get("target_score") is not None and not snap.get("match_result"):
+        needed = max(0, int(snap["target_score"]) - int(snap.get("score_runs") or 0))
+        if needed > 0:
+            chase_note = f", {needed} needed"
+    variant_idx = abs(int(snap.get("seq") or 0))
 
     if snap.get("is_wicket"):
         dismissal = str(snap.get("wicket_type") or "out").replace("_", " ")
@@ -103,13 +146,16 @@ def generate_factual_ball_commentary(snap: dict) -> str:
 
     runs = int(snap.get("runs_off_bat", 0))
     if runs == 6:
-        return f"{matchup} — SIX! Launched cleanly over the ropes {score_tag}."
+        phrase = _FACTUAL_SIX_LINES[variant_idx % len(_FACTUAL_SIX_LINES)]
+        return f"{matchup} — {phrase} {score_tag}{chase_note}."
     if runs == 4:
-        return f"{matchup} — FOUR! Timed crisply to the boundary {score_tag}."
+        phrase = _FACTUAL_FOUR_LINES[variant_idx % len(_FACTUAL_FOUR_LINES)]
+        return f"{matchup} — {phrase} {score_tag}{chase_note}."
     if runs == 0:
-        return f"{matchup} — dot ball, disciplined bowling {score_tag}."
+        phrase = _FACTUAL_DOT_LINES[variant_idx % len(_FACTUAL_DOT_LINES)]
+        return f"{matchup} — {phrase} {score_tag}{chase_note}."
     unit = "run" if runs == 1 else "runs"
-    return f"{matchup} — {runs} {unit} taken cleanly {score_tag}."
+    return f"{matchup} — {runs} {unit} taken cleanly {score_tag}{chase_note}."
 
 
 def compact_ball_facts_for_prompt(snap: dict) -> dict:
