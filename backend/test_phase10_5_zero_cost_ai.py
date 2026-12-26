@@ -26,11 +26,16 @@ from app.services.ai_cricket_service import (
 from app.services.commentary_worker import AICommentaryCoordinator
 from app.services.gemini_client import (
     GeminiJsonResult,
+    GeminiUnavailableError,
+    OpenAICompatibleJsonClient,
+    RedisDistributedQuotaCoordinator,
     SharedGeminiQuotaCoordinator,
     build_commentary_client,
+    extract_json_object,
 )
 from app.simulation import DeliveryOutcome, generate_next_delivery
 from app.simulation.rosters import TEAM_ROSTERS
+from tests.fake_redis import FakeRespRedisServer
 
 
 class Phase105ZeroCostCommentaryTests(unittest.IsolatedAsyncioTestCase):
@@ -73,23 +78,140 @@ class Phase105ZeroCostCommentaryTests(unittest.IsolatedAsyncioTestCase):
             COMMENTARY_RPM_LIMIT=8,
             COMMENTARY_DAILY_LIMIT=3,
         )
-        client = build_commentary_client(cfg)
-        self.assertIsNotNone(client)
+        # Reusing client factory in-process preserves the same RPM/RPD counter across balls
+        client1 = build_commentary_client(cfg)
+        client2 = build_commentary_client(cfg)
+        self.assertIsNotNone(client1)
+        self.assertIs(client1.quota, client2.quota)
+        client1.quota.reset()
 
         # Daily limit (3) blocks 4th call without burning HTTP 429s
-        self.assertTrue(client.quota.try_enter(high_priority=False))
-        client.quota.exit(high_priority=False)
-        self.assertTrue(client.quota.try_enter(high_priority=False))
-        client.quota.exit(high_priority=False)
-        self.assertTrue(client.quota.try_enter(high_priority=False))
-        client.quota.exit(high_priority=False)
-        self.assertFalse(client.quota.try_enter(high_priority=False))
-        snap = client.quota.snapshot()
+        self.assertTrue(client1.quota.try_enter(high_priority=False))
+        client1.quota.exit(high_priority=False)
+        self.assertTrue(client1.quota.try_enter(high_priority=False))
+        client1.quota.exit(high_priority=False)
+        self.assertTrue(client2.quota.try_enter(high_priority=False))
+        client2.quota.exit(high_priority=False)
+        self.assertFalse(client1.quota.try_enter(high_priority=False))
+        snap = client1.quota.snapshot()
         self.assertEqual(snap["background_calls_last_24h"], 3)
         self.assertEqual(snap["background_rpd_limit"], 3)
         # High priority moderation / Ask the Match is never starved by daily background cap
-        self.assertTrue(client.quota.try_enter(high_priority=True))
-        client.quota.exit(high_priority=True)
+        self.assertTrue(client1.quota.try_enter(high_priority=True))
+        client1.quota.exit(high_priority=True)
+        client1.quota.reset()
+
+    def test_gpt_oss_20b_reasoning_tokens_completion_params_and_json_parsing(self):
+        captured_bodies: list[dict] = []
+
+        class FakeResp:
+            def __init__(self, payload: dict):
+                self._payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(self._payload).encode("utf-8")
+
+        captured_headers: list[dict] = []
+
+        def fake_urlopen(req, timeout=8.0):
+            captured_bodies.append(json.loads(req.data.decode("utf-8")))
+            captured_headers.append({k.lower(): v for k, v in req.header_items()})
+            return FakeResp(
+                {
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {
+                                "reasoning": "Batter hit 4 off Nair.",
+                                "content": '{"commentary":"Sharp cut behind point for FOUR!"}',
+                            },
+                        }
+                    ]
+                }
+            )
+
+        quota = SharedGeminiQuotaCoordinator(max_concurrent=2, background_rpm_limit=8, background_rpd_limit=90)
+        client = OpenAICompatibleJsonClient(
+            endpoint="https://api.groq.com/openai/v1/chat/completions",
+            model="openai/gpt-oss-20b",
+            api_key="dummy-groq",
+            quota_coordinator=quota,
+            provider_label="groq",
+        )
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res = client.generate_json(
+                system_prompt="Return JSON {\"commentary\":\"...\"}",
+                user_prompt="<d>{}</d>",
+                high_priority=False,
+                max_output_tokens=110,
+                temperature=0.4,
+            )
+
+        self.assertEqual(res.data["commentary"], "Sharp cut behind point for FOUR!")
+        self.assertEqual(captured_bodies[0]["model"], "openai/gpt-oss-20b")
+        self.assertEqual(captured_bodies[0]["reasoning_effort"], "low")
+        self.assertGreaterEqual(captured_bodies[0]["max_completion_tokens"], 400)
+        self.assertNotIn("max_tokens", captured_bodies[0])
+        self.assertEqual(captured_bodies[0]["response_format"], {"type": "json_object"})
+        self.assertEqual(captured_headers[0].get("user-agent"), "KrikbuzzLive-API/1.0")
+
+        # Reasoning <think> wrappers are stripped cleanly if returned inline
+        parsed_think = extract_json_object('<think>checking score</think>\n{"commentary":"Clean strike!"}')
+        self.assertEqual(parsed_think["commentary"], "Clean strike!")
+
+        # Empty content caused by length truncation fails safely to fallback
+        def fake_truncated_urlopen(req, timeout=8.0):
+            return FakeResp({"choices": [{"finish_reason": "length", "message": {"content": None}}]})
+
+        with patch("urllib.request.urlopen", side_effect=fake_truncated_urlopen):
+            with self.assertRaises(GeminiUnavailableError):
+                client.generate_json(
+                    system_prompt="Return JSON",
+                    user_prompt="hi",
+                    high_priority=False,
+                )
+
+    def test_redis_quota_enforces_8_rpm_and_90_rpd_across_workers_and_restarts(self):
+        import redis
+
+        srv = FakeRespRedisServer()
+        srv.start()
+        r = redis.Redis.from_url(srv.url, decode_responses=True)
+        try:
+            # Worker 1 & Worker 2 share 8 RPM across workers
+            w1 = RedisDistributedQuotaCoordinator(
+                r, key_prefix="p105q", scope="commentary", background_rpm_limit=8, background_rpd_limit=10
+            )
+            w2 = RedisDistributedQuotaCoordinator(
+                r, key_prefix="p105q", scope="commentary", background_rpm_limit=8, background_rpd_limit=10
+            )
+            for idx in range(8):
+                coord = w1 if idx % 2 == 0 else w2
+                self.assertTrue(coord.try_enter(high_priority=False), f"call {idx} should succeed")
+                coord.exit(high_priority=False)
+            # 9th call inside 60s window blocked by 8 RPM across workers
+            self.assertFalse(w2.try_enter(high_priority=False))
+
+            # Simulate restart by clearing RPM key (minute elapsed) and instantiating a brand new coordinator;
+            # rolling 24h RPD still holds 8 used entries in Redis and caps total at RPD=10!
+            r.delete("p105q:ai:commentary:bg_rpm")
+            w_restarted = RedisDistributedQuotaCoordinator(
+                r, key_prefix="p105q", scope="commentary", background_rpm_limit=8, background_rpd_limit=10
+            )
+            for idx in range(2):
+                self.assertTrue(w_restarted.try_enter(high_priority=False), f"post-restart call {idx} should succeed")
+                w_restarted.exit(high_priority=False)
+            # 11th total call in 24h blocked even after worker restart!
+            self.assertFalse(w_restarted.try_enter(high_priority=False))
+        finally:
+            r.close()
+            srv.stop()
 
     def test_moment_filter_modes_distinguish_routine_from_dramatic(self):
         dot = {"is_wicket": False, "runs_off_bat": 0, "match_result": None}
@@ -127,7 +249,7 @@ class Phase105ZeroCostCommentaryTests(unittest.IsolatedAsyncioTestCase):
                 llm_calls += 1
                 return GeminiJsonResult(
                     data={"commentary": "Launched high over deep mid-wicket for a towering six!"},
-                    model="llama-3.1-8b-instant",
+                    model="openai/gpt-oss-20b",
                     finish_reason="stop",
                 )
 

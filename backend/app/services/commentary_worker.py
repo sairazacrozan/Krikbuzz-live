@@ -27,6 +27,8 @@ from app.services.ai_cricket_service import (
 )
 from app.services.gemini_client import (
     GeminiClient,
+    RedisDistributedQuotaCoordinator,
+    SharedGeminiQuotaCoordinator,
     build_commentary_client,
     build_gemini_client,
 )
@@ -113,14 +115,43 @@ class AICommentaryCoordinator:
     ) -> None:
         self.publisher = publisher
         self.session_factory = session_factory
-        self.client_factory = client_factory or (lambda: build_commentary_client(settings))
-        self.summary_client_factory = client_factory or (
-            lambda: build_gemini_client(settings) or build_commentary_client(settings)
-        )
-        self.max_queue_size = max(2, int(max_queue_size))
-        self.summary_cache_limit = max(4, int(summary_cache_limit))
         self.redis_client = redis_client
         self.lock_key_prefix = (lock_key_prefix or "krikbuzz").strip().rstrip(":")
+        self.commentary_quota: SharedGeminiQuotaCoordinator | None = None
+        if client_factory is not None:
+            self.client_factory = client_factory
+            self.summary_client_factory = client_factory
+        else:
+            if (settings.COMMENTARY_PROVIDER or "gemini").strip().lower() != "gemini" or (
+                settings.COMMENTARY_API_KEY or ""
+            ).strip():
+                if redis_client is not None:
+                    self.commentary_quota = RedisDistributedQuotaCoordinator(
+                        redis_client,
+                        key_prefix=self.lock_key_prefix,
+                        scope="commentary",
+                        background_rpm_limit=max(1, int(settings.COMMENTARY_RPM_LIMIT)),
+                        background_rpd_limit=max(0, int(settings.COMMENTARY_DAILY_LIMIT)),
+                        cooldown_seconds=15.0,
+                        daily_cooldown_seconds=300.0,
+                    )
+                else:
+                    self.commentary_quota = SharedGeminiQuotaCoordinator(
+                        max_concurrent=4,
+                        background_rpm_limit=max(1, int(settings.COMMENTARY_RPM_LIMIT)),
+                        background_rpd_limit=max(0, int(settings.COMMENTARY_DAILY_LIMIT)),
+                        cooldown_seconds=15.0,
+                        daily_cooldown_seconds=300.0,
+                    )
+            self.client_factory = lambda: build_commentary_client(
+                settings, quota_coordinator=self.commentary_quota
+            )
+            self.summary_client_factory = (
+                lambda: build_gemini_client(settings)
+                or build_commentary_client(settings, quota_coordinator=self.commentary_quota)
+            )
+        self.max_queue_size = max(2, int(max_queue_size))
+        self.summary_cache_limit = max(4, int(summary_cache_limit))
         self.lock_ttl_seconds = max(5, int(lock_ttl_seconds))
         self.startup_recovery_min_age_seconds = max(0.0, float(startup_recovery_min_age_seconds))
         self.instance_id = instance_id or uuid.uuid4().hex

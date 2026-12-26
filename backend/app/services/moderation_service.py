@@ -22,7 +22,7 @@ from app.services.gemini_client import (
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
+_DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 _DEFAULT_GEMINI_MODEL = DEFAULT_GEMINI_MODEL
 
 _SYSTEM_MODERATION_PROMPT = """You are a strict AI content moderator for a live cricket fan chat room.
@@ -128,18 +128,21 @@ class GroqModerationProvider(ModerationProvider):
         self.endpoint = endpoint
 
     def evaluate(self, text: str) -> ModerationDecision:
-        payload = json.dumps(
-            {
-                "model": self.model,
-                "temperature": 0,
-                "max_tokens": 256,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": _SYSTEM_MODERATION_PROMPT},
-                    {"role": "user", "content": _build_untrusted_user_payload(text)},
-                ],
-            }
-        ).encode("utf-8")
+        body: dict = {
+            "model": self.model,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": _SYSTEM_MODERATION_PROMPT},
+                {"role": "user", "content": _build_untrusted_user_payload(text)},
+            ],
+        }
+        if any(tag in self.model.lower() for tag in ("gpt-oss", "deepseek-r1", "qwen3", "qwq")):
+            body["max_completion_tokens"] = 400
+            body["reasoning_effort"] = "low"
+        else:
+            body["max_completion_tokens"] = 256
+        payload = json.dumps(body).encode("utf-8")
 
         req = urllib.request.Request(
             self.endpoint,
@@ -147,6 +150,8 @@ class GroqModerationProvider(ModerationProvider):
             method="POST",
             headers={
                 "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "KrikbuzzLive-API/1.0",
                 "Authorization": f"Bearer {self.api_key}",
             },
         )
@@ -173,6 +178,8 @@ class GroqModerationProvider(ModerationProvider):
 
         try:
             content = raw["choices"][0]["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("Groq moderation returned empty content")
             parsed = _extract_json_object(content)
         except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
             logger.warning("Groq moderation returned malformed response (%s)", type(exc).__name__)

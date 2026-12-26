@@ -50,7 +50,10 @@ class GeminiJsonResult:
 
 def extract_json_object(raw_text: str) -> dict:
     """Extract and validate a single JSON object from raw model output."""
+    if not isinstance(raw_text, str):
+        raise ValueError("Model JSON payload must be a string")
     text = raw_text.strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
         text = re.sub(r"\s*```$", "", text)
@@ -63,16 +66,21 @@ def extract_json_object(raw_text: str) -> dict:
 
 
 def parse_gemini_http_error(exc: urllib.error.HTTPError) -> tuple[str, str]:
-    """Read and sanitize Gemini HTTP error metadata without exposing credentials."""
+    """Read and sanitize HTTP error metadata without exposing credentials."""
     try:
         raw_body = exc.read().decode("utf-8", errors="replace")
+    except Exception:
+        raw_body = ""
+    api_status = str(exc.reason or "HTTP_ERROR")
+    message = raw_body
+    try:
         data = json.loads(raw_body)
         err = data.get("error", {}) if isinstance(data, dict) else {}
-        api_status = str(err.get("status") or exc.reason or "HTTP_ERROR")
-        message = str(err.get("message") or raw_body)
+        if isinstance(err, dict) and err:
+            api_status = str(err.get("status") or api_status)
+            message = str(err.get("message") or raw_body)
     except Exception:
-        api_status = str(exc.reason or "HTTP_ERROR")
-        message = ""
+        pass
     safe_message = re.sub(r"\s+", " ", message).strip()[:200]
     return api_status, safe_message
 
@@ -243,40 +251,99 @@ return 1
 """
 
 
+_BG_RPD_LUA = """
+local t = redis.call('TIME')
+local now_ms = (tonumber(t[1]) * 1000) + math.floor(tonumber(t[2]) / 1000)
+local rpm_limit = tonumber(ARGV[1])
+local rpd_limit = tonumber(ARGV[2])
+local nonce = ARGV[3]
+local bg_rpm_key = KEYS[1]
+local bg_rpd_key = KEYS[2]
+local cooldown_key = KEYS[3]
+local hp_key = KEYS[4]
+
+if redis.call('EXISTS', cooldown_key) == 1 then
+    return 0
+end
+
+local hp_val = tonumber(redis.call('GET', hp_key) or '0')
+if hp_val > 0 then
+    return 0
+end
+
+local cutoff_rpm = now_ms - 60000
+redis.call('ZREMRANGEBYSCORE', bg_rpm_key, '-inf', cutoff_rpm)
+if redis.call('ZCARD', bg_rpm_key) >= rpm_limit then
+    return 0
+end
+
+if rpd_limit > 0 then
+    local cutoff_rpd = now_ms - 86400000
+    redis.call('ZREMRANGEBYSCORE', bg_rpd_key, '-inf', cutoff_rpd)
+    if redis.call('ZCARD', bg_rpd_key) >= rpd_limit then
+        return 0
+    end
+end
+
+local member = tostring(now_ms) .. ':' .. nonce
+redis.call('ZADD', bg_rpm_key, now_ms, member)
+redis.call('PEXPIRE', bg_rpm_key, 65000)
+if rpd_limit > 0 then
+    redis.call('ZADD', bg_rpd_key, now_ms, member)
+    redis.call('PEXPIRE', bg_rpd_key, 86460000)
+end
+return 1
+"""
+
+
 class RedisDistributedQuotaCoordinator(SharedGeminiQuotaCoordinator):
-    """Coordinates shared Gemini API quota across multiple backend instances."""
+    """Coordinates shared AI quota across multiple backend workers & restarts via Redis."""
 
     def __init__(
         self,
         redis_client: Any,
         *,
         key_prefix: str = "krikbuzz",
+        scope: str = "shared",
         max_concurrent: int = 4,
         background_rpm_limit: int = 12,
+        background_rpd_limit: int = 0,
         cooldown_seconds: float = 20.0,
         daily_cooldown_seconds: float = 300.0,
     ) -> None:
         super().__init__(
             max_concurrent=max_concurrent,
             background_rpm_limit=background_rpm_limit,
+            background_rpd_limit=background_rpd_limit,
             cooldown_seconds=cooldown_seconds,
             daily_cooldown_seconds=daily_cooldown_seconds,
         )
         self.redis_client = redis_client
         self.key_prefix = (key_prefix or "krikbuzz").strip().rstrip(":")
+        self.scope = (scope or "shared").strip().rstrip(":") or "shared"
         self._bg_script = redis_client.register_script(_BG_RPM_LUA)
+        self._bg_rpd_script = redis_client.register_script(_BG_RPD_LUA)
+
+    def _scoped(self, suffix: str) -> str:
+        if self.scope == "shared":
+            return f"{self.key_prefix}:ai:{suffix}"
+        return f"{self.key_prefix}:ai:{self.scope}:{suffix}"
 
     @property
     def _hp_key(self) -> str:
-        return f"{self.key_prefix}:ai:hp_inflight"
+        return self._scoped("hp_inflight")
 
     @property
     def _bg_key(self) -> str:
-        return f"{self.key_prefix}:ai:bg_rpm"
+        return self._scoped("bg_rpm")
+
+    @property
+    def _bg_rpd_key(self) -> str:
+        return self._scoped("bg_rpd")
 
     @property
     def _cooldown_key(self) -> str:
-        return f"{self.key_prefix}:ai:cooldown_until"
+        return self._scoped("cooldown_until")
 
     def try_enter(self, *, high_priority: bool) -> bool:
         if high_priority:
@@ -299,10 +366,16 @@ class RedisDistributedQuotaCoordinator(SharedGeminiQuotaCoordinator):
 
         try:
             nonce = uuid.uuid4().hex[:12]
-            allowed = self._bg_script(
-                keys=[self._bg_key, self._cooldown_key, self._hp_key],
-                args=[self.background_rpm_limit, nonce],
-            )
+            if self.background_rpd_limit > 0:
+                allowed = self._bg_rpd_script(
+                    keys=[self._bg_key, self._bg_rpd_key, self._cooldown_key, self._hp_key],
+                    args=[self.background_rpm_limit, self.background_rpd_limit, nonce],
+                )
+            else:
+                allowed = self._bg_script(
+                    keys=[self._bg_key, self._cooldown_key, self._hp_key],
+                    args=[self.background_rpm_limit, nonce],
+                )
             if int(allowed) != 1:
                 return False
         except (RedisError, OSError, TimeoutError, TypeError, ValueError):
@@ -618,16 +691,29 @@ class OpenAICompatibleJsonClient:
             body: dict[str, Any] = {
                 "model": self.model,
                 "temperature": float(temperature),
-                "max_tokens": int(max_output_tokens),
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
             }
             if self.provider_label == "groq":
+                is_reasoning_model = any(
+                    tag in self.model.lower() for tag in ("gpt-oss", "deepseek-r1", "qwen3", "qwq")
+                )
+                token_limit = int(max_output_tokens)
+                if is_reasoning_model:
+                    token_limit = max(token_limit, 400)
+                    body["reasoning_effort"] = "low"
+                body["max_completion_tokens"] = token_limit
                 body["response_format"] = {"type": "json_object"}
+            else:
+                body["max_tokens"] = int(max_output_tokens)
 
-            headers = {"Content-Type": "application/json"}
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "KrikbuzzLive-API/1.0",
+            }
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
 
@@ -682,8 +768,10 @@ class OpenAICompatibleJsonClient:
 
             try:
                 content = raw["choices"][0]["message"]["content"]
-                parsed = extract_json_object(content)
                 finish_reason = str(raw["choices"][0].get("finish_reason") or "stop")
+                if not isinstance(content, str) or not content.strip():
+                    raise ValueError(f"Empty content (finish_reason={finish_reason})")
+                parsed = extract_json_object(content)
             except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 logger.warning(
                     "%s returned malformed JSON (%s) model=%s",
@@ -709,21 +797,32 @@ class OpenAICompatibleJsonClient:
 
 
 _GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
-_DEFAULT_GROQ_COMMENTARY_MODEL = "llama-3.1-8b-instant"
+_DEFAULT_GROQ_COMMENTARY_MODEL = "openai/gpt-oss-20b"
+_commentary_quota_lock = threading.Lock()
+_cached_commentary_quotas: dict[tuple[int, int], SharedGeminiQuotaCoordinator] = {}
 
 
 def _build_commentary_quota(app_settings: Settings) -> SharedGeminiQuotaCoordinator:
-    return SharedGeminiQuotaCoordinator(
-        max_concurrent=4,
-        background_rpm_limit=max(1, int(app_settings.COMMENTARY_RPM_LIMIT)),
-        background_rpd_limit=max(0, int(app_settings.COMMENTARY_DAILY_LIMIT)),
-        cooldown_seconds=15.0,
-        daily_cooldown_seconds=300.0,
-    )
+    rpm = max(1, int(app_settings.COMMENTARY_RPM_LIMIT))
+    rpd = max(0, int(app_settings.COMMENTARY_DAILY_LIMIT))
+    key = (rpm, rpd)
+    with _commentary_quota_lock:
+        existing = _cached_commentary_quotas.get(key)
+        if existing is None:
+            existing = SharedGeminiQuotaCoordinator(
+                max_concurrent=4,
+                background_rpm_limit=rpm,
+                background_rpd_limit=rpd,
+                cooldown_seconds=15.0,
+                daily_cooldown_seconds=300.0,
+            )
+            _cached_commentary_quotas[key] = existing
+        return existing
 
 
 def build_commentary_client(
     app_settings: Settings = default_settings,
+    quota_coordinator: SharedGeminiQuotaCoordinator | None = None,
 ) -> GeminiClient | OpenAICompatibleJsonClient | None:
     """Create the configured AI commentary provider client (Gemini, Groq, or OpenAI-compatible)."""
     provider = (app_settings.COMMENTARY_PROVIDER or "gemini").strip().lower()
@@ -739,15 +838,15 @@ def build_commentary_client(
                 api_key=explicit_key,
                 model=resolve_gemini_model(app_settings.COMMENTARY_MODEL or app_settings.MODERATION_MODEL),
                 timeout_seconds=timeout_s,
-                quota_coordinator=_build_commentary_quota(app_settings),
+                quota_coordinator=quota_coordinator or _build_commentary_quota(app_settings),
             )
-        client = build_gemini_client(app_settings)
+        client = build_gemini_client(app_settings, quota_coordinator=quota_coordinator)
         if client is not None and (app_settings.COMMENTARY_MODEL or "").strip():
             return GeminiClient(
                 api_key=client.api_key,
                 model=resolve_gemini_model(app_settings.COMMENTARY_MODEL),
                 timeout_seconds=timeout_s,
-                quota_coordinator=client.quota,
+                quota_coordinator=quota_coordinator or client.quota,
             )
         return client
 
@@ -761,7 +860,7 @@ def build_commentary_client(
             model=model,
             api_key=api_key,
             timeout_seconds=timeout_s,
-            quota_coordinator=_build_commentary_quota(app_settings),
+            quota_coordinator=quota_coordinator or _build_commentary_quota(app_settings),
             provider_label="groq",
         )
 
@@ -777,7 +876,7 @@ def build_commentary_client(
             model=model,
             api_key=api_key,
             timeout_seconds=timeout_s,
-            quota_coordinator=_build_commentary_quota(app_settings),
+            quota_coordinator=quota_coordinator or _build_commentary_quota(app_settings),
             provider_label="openai_compatible",
         )
 

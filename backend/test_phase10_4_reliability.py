@@ -234,7 +234,7 @@ class Phase104AICommentaryProviderTests(unittest.TestCase):
         )
         client_groq = build_commentary_client(cfg_groq)
         self.assertIsInstance(client_groq, OpenAICompatibleJsonClient)
-        self.assertEqual(client_groq.model, "llama-3.1-8b-instant")
+        self.assertEqual(client_groq.model, "openai/gpt-oss-20b")
 
         cfg_local = Settings(
             DATABASE_URL="sqlite:///./x.db",
@@ -296,7 +296,7 @@ class Phase104AICommentaryProviderTests(unittest.TestCase):
             "generate_json",
             return_value=GeminiJsonResult(
                 data={"commentary": "Mehta leans into a crisp cover drive for four!"},
-                model="llama-3.1-8b-instant",
+                model="openai/gpt-oss-20b",
                 finish_reason="stop",
             ),
         ):

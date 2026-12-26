@@ -185,7 +185,7 @@ class FakeRespRedisServer:
             self._zsets[key] = (zset, new_exp)
             return [1, max(0, max_attempts - (current + 1)), 0]
 
-        # 2. Distributed Gemini background RPM Lua script
+        # 2. Distributed AI background RPM Lua script (3 keys)
         if "ZREMRANGEBYSCORE" in script and numkeys == 3:
             bg_key, cooldown_key, hp_key = keys
             limit = int(float(argv[0]))
@@ -206,6 +206,44 @@ class FakeRespRedisServer:
                 return 0
             zset[f"{now_ms}:{nonce}"] = float(now_ms)
             self._zsets[bg_key] = (zset, now_s + 65.0)
+            return 1
+
+        # 3. Distributed AI background RPM + rolling 24h RPD Lua script (4 keys)
+        if "ZREMRANGEBYSCORE" in script and numkeys == 4:
+            bg_rpm_key, bg_rpd_key, cooldown_key, hp_key = keys
+            rpm_limit = int(float(argv[0]))
+            rpd_limit = int(float(argv[1]))
+            nonce = argv[2]
+
+            if cooldown_key in self._kv:
+                return 0
+            hp_raw = self._kv.get(hp_key, ("0", None))[0]
+            if int(hp_raw or 0) > 0:
+                return 0
+
+            rpm_zset, _ = self._zsets.get(bg_rpm_key, ({}, None))
+            rpm_cutoff = now_ms - 60000
+            for member in [m for m, score in rpm_zset.items() if score <= rpm_cutoff]:
+                del rpm_zset[member]
+            if len(rpm_zset) >= rpm_limit:
+                self._zsets[bg_rpm_key] = (rpm_zset, now_s + 65.0)
+                return 0
+
+            rpd_zset, _ = self._zsets.get(bg_rpd_key, ({}, None))
+            if rpd_limit > 0:
+                rpd_cutoff = now_ms - 86400000
+                for member in [m for m, score in rpd_zset.items() if score <= rpd_cutoff]:
+                    del rpd_zset[member]
+                if len(rpd_zset) >= rpd_limit:
+                    self._zsets[bg_rpd_key] = (rpd_zset, now_s + 86460.0)
+                    return 0
+
+            member = f"{now_ms}:{nonce}"
+            rpm_zset[member] = float(now_ms)
+            self._zsets[bg_rpm_key] = (rpm_zset, now_s + 65.0)
+            if rpd_limit > 0:
+                rpd_zset[member] = float(now_ms)
+                self._zsets[bg_rpd_key] = (rpd_zset, now_s + 86460.0)
             return 1
 
         raise RuntimeError("Unsupported Lua script in FakeRespRedisServer")
